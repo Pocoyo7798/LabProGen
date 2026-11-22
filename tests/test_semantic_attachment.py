@@ -82,7 +82,7 @@ def test_global_rename_resolves_action_and_composition_roles(renamed, monkeypatc
     assert chemical_attachment_slot('MixtureConstituent') == 'chemical_entity'
     assert not get_action_capabilities('MixtureConstituent').allows_chemical_blocks
     assert not validate_schema_references(schema)
-    action = Add(duration='1 s', add_type='Normal', open_flame='False')
+    action = Add(add_type='Normal', open_flame=False)
     action.add_chemical(Substance(name='water'))
     assert action.to_model().chemical_entity[0].name == 'water'
 
@@ -91,7 +91,7 @@ def test_global_rename_resolves_action_and_composition_roles(renamed, monkeypatc
 @pytest.mark.parametrize('mode', ['strict', 'optimized'])
 def test_renamed_role_canvas_edit_export_import_and_nested_composition(app, renamed, monkeypatch, name, mode):
     activate(monkeypatch, renamed)
-    params = {'duration': '1 s', 'add_type': 'Normal', 'open_flame': 'False'} if name == 'Add' else {
+    params = {'add_type': 'Normal', 'open_flame': False} if name == 'Add' else {
         'flow_rate': '1 mL/min', 'continuous_add_type': 'Continuous', 'chemical_entity': []}
     editor = Editor()
     action = editor._create_block_by_name(name, params)
@@ -148,7 +148,8 @@ def test_complex_bindings_follow_the_renamed_field(app, renamed, monkeypatch):
     registry = actions.ComplexActionRegistry()
     monkeypatch.setattr(actions, '_GLOBAL_REGISTRY', registry)
     steps = [{'action': 'ContinuousAddition', 'params': {'chemical_entity': [],
-        'flow_rate': '1 mL/min', 'continuous_add_type': 'Continuous'}}, {'action': 'Repeat', 'params': {'amount': '2'}}]
+        'flow_rate': '1 mL/min', 'continuous_add_type': 'Continuous'}},
+        {'action': 'Repeat', 'params': {'amount': 2, 'restart_at': 'a0'}}]
     definition = actions.ComplexActionDefinition('Renamed role', steps, actions.build_parameter_bindings(steps))
     registry.register(definition)
     editor = Editor()

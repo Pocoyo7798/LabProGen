@@ -323,7 +323,7 @@ def restore_complex_groups(editor, data, imported_steps):
 def import_complex_action_dictionary(editor: Editor) -> bool:
     filename, _ = QFileDialog.getOpenFileName(
         editor.container if hasattr(editor, "container") else None,
-        "Import Complex Action Dictionary",
+        "Import Complex Action",
         "",
         "JSON Files (*.json)",
     )

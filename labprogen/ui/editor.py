@@ -4,7 +4,7 @@ import re
 from PySide6.QtWidgets import (
     QFileDialog, QGraphicsRectItem, QGraphicsView, QGraphicsScene, QDialog, QMessageBox, QPushButton, QToolTip,
     QVBoxLayout, QHBoxLayout, QWidget, QLabel, QComboBox, QFormLayout, QLineEdit, QToolButton, QFrame,
-    QTableWidget, QTableWidgetItem, QHeaderView, QSizePolicy,
+    QTableWidget, QTableWidgetItem, QHeaderView, QSizePolicy, QApplication, QScrollArea,
 )
 from PySide6.QtCore import Qt, QTimer, QObject, QEvent
 from PySide6.QtGui import QCursor, QFont, QPainter, QColor
@@ -103,7 +103,13 @@ class ActionSelectionDialog(QDialog):
         elem_layout.addWidget(elem_label)
         
         from labprogen.complex.actions import ELEMENTARY_ACTIONS, SUPPORT_ACTIONS
-        self.btn_elementary = {name: label for name, label in ACTION_BUTTON_LABELS.items()
+        from labprogen.core.model import concrete_classes
+        supported_actions = set(concrete_classes("Action")) - {"Action", "ComplexAction"}
+        labels = {
+            name: action_display_name(name, include_icon=True)
+            for name in supported_actions
+        }
+        self.btn_elementary = {name: labels.get(name, name) for name in supported_actions
                                if name in ELEMENTARY_ACTIONS}
 
         for action_id, label in self.btn_elementary.items():
@@ -119,8 +125,8 @@ class ActionSelectionDialog(QDialog):
         supp_label.setStyleSheet("color: #3498db; font-weight: bold;")
         supp_layout.addWidget(supp_label)
         
-        self.btn_support = {name: label for name, label in ACTION_BUTTON_LABELS.items()
-                            if name in SUPPORT_ACTIONS}
+        self.btn_support = {name: labels.get(name, name) for name in supported_actions
+                            if name in SUPPORT_ACTIONS or name not in ELEMENTARY_ACTIONS}
 
         for action_id, label in self.btn_support.items():
             btn = QPushButton(label)
@@ -827,13 +833,15 @@ class ExportProtocolDialog(QDialog):
 
 
 class Editor(QGraphicsView):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, primary_graph_mode=False):
         super().__init__(parent)
 
         self.scene = QGraphicsScene(self)
         self.setScene(self.scene)
         self.setSceneRect(0, 0, 1200, 900)
         self.setWindowTitle("Laboratory Protocol Builder")
+        self.primary_graph_mode = bool(primary_graph_mode)
+        self.workflow_graph_editor = None
         self.blocks = []
         self.linked_sequence = []
         self.link_distance = 100  # Distance threshold for linking
@@ -871,9 +879,6 @@ class Editor(QGraphicsView):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
-        # setup floating zoom, support toggle, and procedure guide
-        self.setup_zoom_buttons()
-        
         # Title bar
         self.title_label = QLabel("Laboratory Protocol Builder")
         title_font = self.title_label.font()
@@ -890,13 +895,19 @@ class Editor(QGraphicsView):
         self.add_action_btn = QPushButton("+ Add Action")
         self.add_chemical_btn = QPushButton("🧪 Add Chemical")
         self.export_btn = QPushButton("📥 Export Protocol")
+        self.graph_preview_btn = QPushButton("Workflow Graph")
         self.generate_article_btn = QPushButton("📝 Generate Article")
         self.import_btn = QPushButton("📂 Import Protocol")
-        self.import_complex_dict_btn = QPushButton("📖 Import Complex Dict")
+        self.import_complex_dict_btn = QPushButton("📖 Import Complex Action")
+        self.import_complex_dict_btn.setToolTip("Import a Complex Action definition")
         
-        self.add_action_btn.clicked.connect(self.show_action_dialog)
-        self.add_chemical_btn.clicked.connect(self.add_chemical_block)
+        if self.primary_graph_mode:
+            self.add_action_btn.clicked.connect(self._add_graph_action)
+        else:
+            self.add_action_btn.clicked.connect(self.show_action_dialog)
+            self.add_chemical_btn.clicked.connect(self.add_chemical_block)
         self.export_btn.clicked.connect(self.export_protocol)
+        self.graph_preview_btn.clicked.connect(self.show_workflow_graph)
         self.generate_article_btn.clicked.connect(self.generate_article_text)
         self.import_btn.clicked.connect(self.import_protocol)
         self.import_complex_dict_btn.clicked.connect(self.import_complex_action_dictionary)
@@ -904,12 +915,15 @@ class Editor(QGraphicsView):
         self._button_bar_layout = button_layout
         self._main_toolbar_buttons = [
             self.add_action_btn,
-            self.add_chemical_btn,
             self.export_btn,
             self.generate_article_btn,
             self.import_btn,
             self.import_complex_dict_btn,
         ]
+        if not self.primary_graph_mode:
+            self._main_toolbar_buttons.insert(1, self.add_chemical_btn)
+        if not self.primary_graph_mode:
+            self._main_toolbar_buttons.insert(3, self.graph_preview_btn)
         self._button_bar_has_trailing_stretch = False
         self._button_bar_builder_pad = False
         for btn in self._main_toolbar_buttons:
@@ -917,7 +931,9 @@ class Editor(QGraphicsView):
         self._sync_button_bar_layout()
         main_layout.addWidget(self.button_bar_widget)
         
-        # Canvas
+        # Main editing surface. The graph owns protocol semantics in normal app
+        # mode; the legacy canvas remains available to the complex-action recipe
+        # builder and older tests while the transition is in progress.
         self.setStyleSheet("""
             QGraphicsView {
                 border: 2px solid #d0d4db;
@@ -926,10 +942,37 @@ class Editor(QGraphicsView):
             }
         """)
         
-        main_layout.addWidget(self, 1)
+        if self.primary_graph_mode:
+            from .workflow_graph import WorkflowGraphDialog
+
+            self.workflow_graph_editor = WorkflowGraphDialog(
+                Protocol.build_protocol_envelope([]), container
+            )
+            self.workflow_graph_editor.setWindowFlags(Qt.WindowType.Widget)
+            main_layout.addWidget(self.workflow_graph_editor, 1)
+            self.graph_preview_btn.hide()
+            self.workflow_graph_editor.attach_primary_editor(self)
+        else:
+            main_layout.addWidget(self, 1)
+
+        # The original floating controls belong to the visible canvas. In graph
+        # mode the old QGraphicsView is retained for compatibility, so host the
+        # same controls on the graph view instead.
+        host_view = (
+            self.workflow_graph_editor.graph_view
+            if self.primary_graph_mode and self.workflow_graph_editor is not None
+            else self
+        )
+        self.setup_zoom_buttons(host_view)
 
         container.setLayout(main_layout)
         self.container = container
+        self.ui_dialog_parent = container if self.primary_graph_mode else self
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            container.resize(max(1, int(available.width() * 0.85)),
+                             max(1, int(available.height() * 0.85)))
         self.refresh_procedure_guide()
 
     def set_preview_mode(self, enabled=True):
@@ -955,6 +998,8 @@ class Editor(QGraphicsView):
             self.add_chemical_btn.setVisible(not enabled)
         if hasattr(self, "export_btn"):
             self.export_btn.setVisible(not enabled)
+        if hasattr(self, "graph_preview_btn"):
+            self.graph_preview_btn.setVisible(not enabled)
         if hasattr(self, "generate_article_btn"):
             self.generate_article_btn.setVisible(not enabled)
         if hasattr(self, "import_btn"):
@@ -1266,6 +1311,9 @@ class Editor(QGraphicsView):
         self.show_support_actions = checked
         label = "Support actions visible" if checked else "Support actions hidden"
         self.support_toggle_btn.setText(label)
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.workflow_graph_editor.set_support_actions_visible(checked)
+            return
         if checked:
             self._restore_support_layout()
         else:
@@ -1685,8 +1733,14 @@ class Editor(QGraphicsView):
         from labprogen.complex.protocol import check_complex_metadata, restore_complex_groups
         if isinstance(data, dict):
             if "flows" not in data and ("complex_actions" in data or "complex_action_name" in data):
-                raise ValueError("This file is a complex-action dictionary, not a protocol. Use Import Complex Action Dictionary.")
+                raise ValueError("This file defines a Complex Action, not a protocol. Use Import Complex Action.")
             check_complex_metadata(data)
+
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.protocol_data = copy.deepcopy(data) if isinstance(data, dict) else {}
+            self.workflow_graph_editor.set_protocol_data(self.protocol_data)
+            self.import_warnings = list(self.workflow_graph_editor.graph.warnings)
+            return
 
         self.scene.clear()
         self.blocks = []
@@ -1901,6 +1955,12 @@ class Editor(QGraphicsView):
         import_complex_action_dictionary(self)
 
     def _toggle_complex_visibility(self, collapsed: bool) -> None:
+        self.complex_toggle_btn.setText(
+            "Complex actions collapsed" if collapsed else "Complex actions expanded"
+        )
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.workflow_graph_editor.set_complex_actions_collapsed(collapsed)
+            return
         from labprogen.complex.protocol import apply_complex_visibility
 
         apply_complex_visibility(self, collapsed)
@@ -2005,9 +2065,13 @@ class Editor(QGraphicsView):
             "QToolButton:hover { background-color: #ddd6fe; }"
         )
 
-    def setup_zoom_buttons(self):
+    def setup_zoom_buttons(self, host_view=None):
         """Top-right: support + procedure guide; bottom-right: zoom controls."""
-        self.zoom_controls_widget = QWidget(self)
+        structural_graph_layout = self.primary_graph_mode and self.workflow_graph_editor is not None
+        host = (self.workflow_graph_editor.canvas_frame if structural_graph_layout
+                else host_view or self)
+        self._floating_controls_host = host
+        self.zoom_controls_widget = QWidget()
         zoom_only_layout = QHBoxLayout(self.zoom_controls_widget)
         zoom_only_layout.setSpacing(2)
         zoom_only_layout.setContentsMargins(0, 0, 0, 0)
@@ -2022,16 +2086,22 @@ class Editor(QGraphicsView):
         zoom_only_layout.addWidget(self.btn_out)
         self.zoom_controls_widget.adjustSize()
 
-        self.overlay_widget = QWidget(self)
-        overlay_layout = QVBoxLayout(self.overlay_widget)
+        self.overlay_widget = QWidget()
+        overlay_layout = (QHBoxLayout(self.overlay_widget) if structural_graph_layout
+                          else QVBoxLayout(self.overlay_widget))
         overlay_layout.setContentsMargins(0, 0, 0, 0)
         overlay_layout.setSpacing(6)
         overlay_layout.setAlignment(Qt.AlignmentFlag.AlignRight)
 
         self.support_toggle_btn = QToolButton()
-        self.support_toggle_btn.setText("Support actions visible")
         self.support_toggle_btn.setCheckable(True)
-        self.support_toggle_btn.setChecked(True)
+        support_visible = True
+        if structural_graph_layout:
+            support_visible = self.workflow_graph_editor.graph_view.graph_scene.support_actions_visible
+        self.support_toggle_btn.setChecked(support_visible)
+        self.support_toggle_btn.setText(
+            "Support actions visible" if support_visible else "Support actions hidden"
+        )
         self.support_toggle_btn.setStyleSheet(self._support_toggle_btn_style())
         self.support_toggle_btn.toggled.connect(self._toggle_support_visibility)
         overlay_layout.addWidget(self.support_toggle_btn, 0, Qt.AlignmentFlag.AlignRight)
@@ -2039,7 +2109,21 @@ class Editor(QGraphicsView):
         self.complex_toggle_btn = QToolButton()
         self.complex_toggle_btn.setText("Complex actions expanded")
         self.complex_toggle_btn.setCheckable(True)
-        self.complex_toggle_btn.setChecked(False)
+        collapsed = False
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            groups = {
+                str(node.original_step.get("complex_group_id"))
+                for node in self.workflow_graph_editor.graph.nodes.values()
+                if node.original_step.get("complex_group_id")
+            }
+            collapsed = bool(groups) and all(
+                self.workflow_graph_editor.graph.is_group_collapsed(group_id)
+                for group_id in groups
+            )
+        self.complex_toggle_btn.setChecked(collapsed)
+        self.complex_toggle_btn.setText(
+            "Complex actions collapsed" if collapsed else "Complex actions expanded"
+        )
         self.complex_toggle_btn.setStyleSheet(self._complex_toggle_btn_style())
         self.complex_toggle_btn.toggled.connect(self._toggle_complex_visibility)
         overlay_layout.addWidget(self.complex_toggle_btn, 0, Qt.AlignmentFlag.AlignRight)
@@ -2052,7 +2136,7 @@ class Editor(QGraphicsView):
         self.procedure_guide_btn.clicked.connect(self._on_procedure_guide_click)
         overlay_layout.addWidget(self.procedure_guide_btn, 0, Qt.AlignmentFlag.AlignRight)
 
-        self.procedure_guide_popup = QFrame(self)
+        self.procedure_guide_popup = QFrame(host)
         self.procedure_guide_popup.setObjectName("procedureGuidePopup")
         self.procedure_guide_popup.hide()
         self.procedure_guide_popup.setStyleSheet(
@@ -2067,20 +2151,39 @@ class Editor(QGraphicsView):
         popup_layout.setContentsMargins(10, 8, 10, 8)
         popup_layout.setSpacing(0)
 
+        self.procedure_guide_scroll = QScrollArea(self.procedure_guide_popup)
+        self.procedure_guide_scroll.setWidgetResizable(True)
+        self.procedure_guide_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.procedure_guide_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        popup_layout.addWidget(self.procedure_guide_scroll)
+        guide_content = QWidget()
+        guide_content_layout = QVBoxLayout(guide_content)
+        guide_content_layout.setContentsMargins(0, 0, 0, 0)
+
         self.procedure_guide_label = QLabel()
         self.procedure_guide_label.setWordWrap(True)
         self.procedure_guide_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.procedure_guide_label.setStyleSheet(
             "color: #1f2937; font-size: 12px; background: transparent; border: none;"
         )
-        popup_layout.addWidget(self.procedure_guide_label)
+        guide_content_layout.addWidget(self.procedure_guide_label)
+        self.procedure_guide_scroll.setWidget(guide_content)
 
         self._procedure_guide_hover_filter = _ProcedureGuidePopupFilter(self)
         self.procedure_guide_btn.installEventFilter(self._procedure_guide_hover_filter)
         self.procedure_guide_popup.installEventFilter(self._procedure_guide_hover_filter)
 
+        if structural_graph_layout:
+            dialog = self.workflow_graph_editor
+            dialog.canvas_toolbar_layout.addWidget(self.overlay_widget, 0, Qt.AlignmentFlag.AlignRight)
+            dialog.canvas_footer_layout.addWidget(self.zoom_controls_widget, 0, Qt.AlignmentFlag.AlignRight)
+        else:
+            self.overlay_widget.setParent(host)
+            self.zoom_controls_widget.setParent(host)
+
         self.overlay_widget.adjustSize()
-        self.update_overlay_widget_positions()
+        if not structural_graph_layout:
+            self.update_overlay_widget_positions()
 
     def _apply_procedure_guide_btn_style(self, pinned: bool) -> None:
         if hasattr(self, "procedure_guide_btn"):
@@ -2088,40 +2191,78 @@ class Editor(QGraphicsView):
 
     def update_overlay_widget_positions(self) -> None:
         """Reposition floating controls over the canvas viewport."""
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            if getattr(self, "procedure_guide_popup", None) is not None and self.procedure_guide_popup.isVisible():
+                self._position_procedure_guide_popup()
+            return
         padding = 15
-        viewport_w = self.viewport().width()
-        viewport_h = self.viewport().height()
+        host = getattr(self, "_floating_controls_host", self)
+        viewport_rect = host.viewport().geometry()
+        if viewport_rect.isEmpty():
+            return
 
         if hasattr(self, "overlay_widget"):
             self.overlay_widget.adjustSize()
-            self.overlay_widget.move(viewport_w - self.overlay_widget.width() - padding, padding)
+            self.overlay_widget.move(
+                viewport_rect.right() - self.overlay_widget.width() - padding + 1,
+                padding if getattr(host, "_controls_top_margin", 0) else viewport_rect.top() + padding,
+            )
             if self.procedure_guide_popup.isVisible():
                 self._position_procedure_guide_popup()
 
         if hasattr(self, "zoom_controls_widget"):
             self.zoom_controls_widget.adjustSize()
-            zoom_x = viewport_w - self.zoom_controls_widget.width() - padding
-            zoom_y = viewport_h - self.zoom_controls_widget.height() - padding
+            zoom_x = viewport_rect.right() - self.zoom_controls_widget.width() - padding + 1
+            zoom_y = viewport_rect.bottom() - self.zoom_controls_widget.height() - padding + 1
             self.zoom_controls_widget.move(zoom_x, zoom_y)
 
     def _fit_procedure_guide_popup(self) -> None:
-        max_width = min(420, max(220, self.viewport().width() - 40))
+        host = getattr(self, "_floating_controls_host", self)
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            viewport = self.workflow_graph_editor.graph_view.viewport()
+            available_width = self.workflow_graph_editor.graph_view.width()
+            available_height = self.workflow_graph_editor.graph_view.height()
+        else:
+            viewport = host.viewport()
+            available_width = viewport.width()
+            available_height = viewport.height()
+        max_width = min(420, max(220, available_width - 32))
         text = self.procedure_guide_label.text() or "No procedure steps yet."
-        self.procedure_guide_label.setMaximumWidth(max_width)
+        content_width = max(180, max_width - 28)
+        self.procedure_guide_label.setMaximumWidth(content_width)
         self.procedure_guide_label.setText(text)
-        hint = self.procedure_guide_label.sizeHint()
-        self.procedure_guide_popup.setFixedSize(hint.width() + 20, hint.height() + 16)
+        self.procedure_guide_label.adjustSize()
+        content_height = self.procedure_guide_label.sizeHint().height()
+        scroll_height = min(content_height, max(100, int(available_height * 0.72)))
+        self.procedure_guide_scroll.setFixedSize(content_width + 12, scroll_height)
+        self.procedure_guide_popup.setFixedSize(content_width + 32, scroll_height + 16)
 
     def _position_procedure_guide_popup(self) -> None:
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            dialog = self.workflow_graph_editor
+            graph_rect = dialog.graph_view.geometry()
+            host = dialog.canvas_frame
+            padding = 12
+            button_anchor = self.procedure_guide_btn.mapTo(host, self.procedure_guide_btn.rect().topLeft())
+            x = button_anchor.x() - self.procedure_guide_popup.width()
+            x = max(graph_rect.left() + padding,
+                    min(x, graph_rect.right() - self.procedure_guide_popup.width() - padding))
+            y = graph_rect.top() + padding
+            self.procedure_guide_popup.move(x, y)
+            self.procedure_guide_popup.raise_()
+            return
         padding = 15
         btn = self.procedure_guide_btn
         popup = self.procedure_guide_popup
-        anchor = btn.mapTo(self, btn.rect().topLeft())
+        host = getattr(self, "_floating_controls_host", self)
+        anchor = btn.mapTo(host, btn.rect().topLeft())
         x = anchor.x()
         y = anchor.y() - popup.height() - 8
         if y < padding:
             y = anchor.y() + btn.height() + 8
-        max_x = max(padding, self.viewport().width() - popup.width() - padding)
+        viewport_rect = host.viewport().geometry()
+        max_x = max(viewport_rect.left() + padding,
+                    viewport_rect.right() - popup.width() - padding + 1)
         x = min(x, max_x)
         popup.move(x, y)
 
@@ -2160,13 +2301,73 @@ class Editor(QGraphicsView):
         super().resizeEvent(event)
         self.update_overlay_widget_positions()
 
+    def _add_graph_action(self) -> None:
+        if self.workflow_graph_editor is not None:
+            self.workflow_graph_editor._add_action_from_dialog()
+
+    def _add_graph_chemical(self) -> None:
+        if self.workflow_graph_editor is None:
+            return
+        selected = self.workflow_graph_editor._selected_action_items()
+        if len(selected) != 1:
+            QMessageBox.information(
+                self.ui_dialog_parent,
+                "Select an action",
+                "Select one action node before adding or editing its chemical entities.",
+            )
+            return
+        self.workflow_graph_editor._edit_node_chemicals(selected[0].node.key)
+
     def zoom_in(self):
         """increases the view scale."""
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.workflow_graph_editor.graph_view.zoom_by(1.15)
+            return
         self.scale(1.15, 1.15)
 
     def zoom_out(self):
         """decreases the view scale."""
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.workflow_graph_editor.graph_view.zoom_by(1 / 1.15)
+            return
         self.scale(1/1.15, 1/1.15)
+
+    def _sync_graph_complex_toggle(self) -> None:
+        if (not self.primary_graph_mode or self.workflow_graph_editor is None
+                or not hasattr(self, "complex_toggle_btn")):
+            return
+        graph = self.workflow_graph_editor.graph
+        group_ids = {
+            str(node.original_step.get("complex_group_id"))
+            for node in graph.nodes.values() if node.original_step.get("complex_group_id")
+        }
+        collapsed = bool(group_ids) and all(graph.is_group_collapsed(group_id) for group_id in group_ids)
+        self.complex_toggle_btn.blockSignals(True)
+        self.complex_toggle_btn.setChecked(collapsed)
+        self.complex_toggle_btn.setText(
+            "Complex actions collapsed" if collapsed else "Complex actions expanded"
+        )
+        self.complex_toggle_btn.blockSignals(False)
+
+    def show_workflow_graph(self):
+        """Edit the protocol's semantic relationships in the graph workspace."""
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.workflow_graph_editor.show()
+            return
+        protocol_data = self.generate_protocol_output(show_feedback=False)
+        if not protocol_data or not protocol_data.get("flows"):
+            protocol_data = Protocol.build_protocol_envelope([])
+
+        from .workflow_graph import WorkflowGraphDialog
+
+        dialog = WorkflowGraphDialog(protocol_data, self.container)
+        dialog.exec()
+        dialog.graph.sync_presentation_to_protocol()
+        if dialog.graph.protocol.get("flows") != protocol_data.get("flows"):
+            # Keep the established editor/export pipeline as the owner of the
+            # protocol while applying semantic edge edits made in the graph.
+            self.load_protocol_data(dialog.graph.protocol)
+        self.protocol_data["graph_layout"] = copy.deepcopy(dialog.graph.presentation_state)
 
     def adapt_scene_rect(self):
         """updates the canvas size based on the position of all blocks."""
@@ -3288,6 +3489,46 @@ class Editor(QGraphicsView):
 
     def collect_procedure_guide_steps(self) -> list[dict]:
         """Build guide steps from the main horizontal action chain (no imported flows)."""
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            graph = self.workflow_graph_editor.graph
+            steps = []
+            process_flows = [
+                flow for flow in graph.flows
+                if "chemical_block_id" not in flow.original_flow
+            ]
+            for flow in process_flows:
+                for key in flow.node_keys:
+                    node = graph.nodes[key]
+                    step = {"action": node.action, "params": copy.deepcopy(node.params)}
+                    step["workflow_flow"] = str(flow.flow_id)
+                    step["workflow_flow_count"] = len(process_flows)
+                    if node.effective_input:
+                        step["workflow_input"] = node.effective_input
+                        step["workflow_input_display"] = node.input_summary
+                    elif node.step_index > 0:
+                        step["workflow_disconnected"] = True
+                    if node.action == "Repeat" and node.params.get("restart_at"):
+                        step["workflow_restart_at"] = node.params["restart_at"]
+                        step["workflow_restart_display"] = node.restart_summary
+                    if node.action == "Separate" and node.outputs:
+                        step["workflow_outputs"] = list(node.outputs)
+                    chemicals = graph.attached_chemicals(key)
+                    if node.action == "CollectSubProduct":
+                        if chemicals:
+                            step["params"][KEY_SUBSTANCE] = chemicals
+                    elif chemicals:
+                        step["chemicals"] = chemicals
+                    steps.append(step)
+                    # Retain legacy branch information in the guide while the
+                    # schema migration remains under manual review.
+                    branch = node.original_step.get("subproduct_branch")
+                    if isinstance(branch, dict):
+                        steps.append(copy.deepcopy(branch))
+                    for branch in node.original_step.get("subproducts", []) or []:
+                        if isinstance(branch, dict):
+                            steps.append(copy.deepcopy(branch))
+            return steps
+
         heads = [
             b
             for b in self.blocks
@@ -3455,7 +3696,7 @@ class Editor(QGraphicsView):
     def import_protocol(self):
         """import protocol and reconstruct layout from the default start position."""
         filename, _ = QFileDialog.getOpenFileName(
-            self,
+            self.ui_dialog_parent,
             "import protocol",
             "",
             "Protocol Files (*.json *.yaml *.yml);;JSON Files (*.json);;YAML Files (*.yaml *.yml)",
@@ -3477,13 +3718,18 @@ class Editor(QGraphicsView):
                 data = convert_linkml_to_protocol(data)
             self.load_protocol_data(data, include_hidden=False)
             if self.import_warnings:
-                QMessageBox.warning(self, "Import warnings", "\n".join(self.import_warnings))
+                QMessageBox.warning(self.ui_dialog_parent, "Import warnings", "\n".join(self.import_warnings))
 
         except Exception as e:
-            QMessageBox.warning(self, "Import Error", f"Could not import protocol:\n{e}")
+            QMessageBox.warning(self.ui_dialog_parent, "Import Error", f"Could not import protocol:\n{e}")
 
     def generate_protocol_output(self, show_feedback=True):
         """Build the protocol JSON structure from current editor blocks."""
+        if self.primary_graph_mode and self.workflow_graph_editor is not None:
+            self.workflow_graph_editor.graph_view.save_view_state()
+            self.workflow_graph_editor.graph.sync_presentation_to_protocol()
+            self.protocol_data = copy.deepcopy(self.workflow_graph_editor.graph.protocol)
+            return copy.deepcopy(self.protocol_data)
         if not self.blocks:
             if show_feedback:
                 print("no blocks to export.")
@@ -3718,6 +3964,8 @@ class Editor(QGraphicsView):
         metadata = serialize_complex_groups(self)
         if metadata is not None:
             output["complex_action_groups"] = metadata
+        if isinstance(self.protocol_data, dict) and isinstance(self.protocol_data.get("graph_layout"), dict):
+            output["graph_layout"] = copy.deepcopy(self.protocol_data["graph_layout"])
         return output
     
     def _ensure_exportable_flows(self, protocol_data) -> bool:
@@ -3746,13 +3994,13 @@ class Editor(QGraphicsView):
         dialog = GenerateArticleDialog(
             protocol_data=protocol_data,
             procedure_guide_text=procedure_guide_text,
-            parent=self,
+            parent=self.ui_dialog_parent,
         )
         dialog.exec()
 
     def export_protocol(self):
         """Export either the internal protocol or the LinkML payload."""
-        dialog = ExportProtocolDialog(self)
+        dialog = ExportProtocolDialog(self.ui_dialog_parent)
         if dialog.exec() != QDialog.Accepted:
             return
 
@@ -3761,7 +4009,7 @@ class Editor(QGraphicsView):
 
         if export_kind == "procedure_text":
             filename, _ = QFileDialog.getSaveFileName(
-                self,
+                self.ui_dialog_parent,
                 "Export Procedure Guide",
                 "procedure_guide.txt",
                 "Text Files (*.txt)",
@@ -3776,14 +4024,14 @@ class Editor(QGraphicsView):
                     handle.write(text)
                 print(f"procedure guide exported to {filename}")
             except OSError as exc:
-                QMessageBox.critical(self, "Export Error", f"Failed to export procedure guide:\n{exc}")
+                QMessageBox.critical(self.ui_dialog_parent, "Export Error", f"Failed to export procedure guide:\n{exc}")
             return
 
         default_name = "protocol.linkml" if export_kind == "linkml" else "protocol"
         default_name = f"{default_name}.{export_format}"
 
         filename, _ = QFileDialog.getSaveFileName(
-            self,
+            self.ui_dialog_parent,
             "Export Protocol",
             default_name,
             "JSON Files (*.json);;YAML Files (*.yaml *.yml)",
@@ -3989,7 +4237,7 @@ class Editor(QGraphicsView):
 
                 if error_count > 0:
                     first_error = next(m for m in user_visible_msgs if m.level == "error")
-                    box = QMessageBox(self)
+                    box = QMessageBox(self.ui_dialog_parent)
                     box.setIcon(QMessageBox.Icon.Critical)
                     box.setWindowTitle("Validation Failed")
                     box.setText(
@@ -4003,7 +4251,7 @@ class Editor(QGraphicsView):
                     return
                 elif warning_count > 0:
                     first_warning = next(m for m in user_visible_msgs if m.level == "warning")
-                    box = QMessageBox(self)
+                    box = QMessageBox(self.ui_dialog_parent)
                     box.setIcon(QMessageBox.Icon.Warning)
                     box.setWindowTitle("Validation Warnings")
                     box.setText(
@@ -4039,7 +4287,7 @@ class Editor(QGraphicsView):
 
         except Exception as e:
             print(f"error: {e}")
-            QMessageBox.critical(self, "Export Error", f"Failed to export protocol:\n{e}")
+            QMessageBox.critical(self.ui_dialog_parent, "Export Error", f"Failed to export protocol:\n{e}")
 
     def export_linkml_protocol(self):
         """Backward-compatible helper for LinkML export."""
@@ -4150,7 +4398,7 @@ class EntityProcedureEditorDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self.procedure_editor = Editor()
+        self.procedure_editor = Editor(primary_graph_mode=True)
         if hasattr(self.procedure_editor, "title_label"):
             self.procedure_editor.title_label.setText("Preparation Procedure Editor")
 

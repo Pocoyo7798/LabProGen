@@ -21,7 +21,6 @@ from labprogen.core.config import (
     KEY_METHOD,
     KEY_NAME,
     KEY_OPEN_FLAME,
-    KEY_PHASE,
     KEY_POWER,
     KEY_PRESSURE,
     KEY_PROCESS,
@@ -180,9 +179,11 @@ def sentence_for_step(step: dict) -> str:
 
     if action == "Separate":
         method_data = params.get(KEY_METHOD)
-        phase = _s(method_data.get(KEY_PHASE) if isinstance(method_data, dict) else params.get(KEY_PHASE)) or "selected phase"
         method = _s(method_data.get("type") if isinstance(method_data, dict) else method_data) or "separation"
-        return f"Separate and keep the {phase} phase by {method}."
+        legacy_phase = _s(method_data.get("phase_to_keep") if isinstance(method_data, dict) else params.get("phase_to_keep"))
+        if legacy_phase:
+            return f"Separate by {method}; legacy phase_to_keep {legacy_phase!r} requires review."
+        return f"Separate by {method}. Its named outputs are selected by downstream action inputs."
 
     if action == "Sieve":
         size_range = _s(params.get(KEY_SIZE_RANGE))
@@ -202,7 +203,12 @@ def sentence_for_step(step: dict) -> str:
         return "Grind the material."
 
     if action == "Repeat":
-        amount = _s(params.get(KEY_AMOUNT)) or "1"
+        amount = _s(params.get(KEY_AMOUNT))
+        until = params.get("until")
+        if not amount and until:
+            condition = until.get("type", "condition") if isinstance(until, dict) else "condition"
+            return f"Repeat from the selected action until {condition}."
+        amount = amount or "2"
         repeat_word = "time"
         try:
             if int(float(amount.split()[0])) != 1:
@@ -235,11 +241,9 @@ def sentence_for_step(step: dict) -> str:
         return sentence + "."
 
     if action == "CollectSubProduct":
-        if params.get("phase_to_keep"):
-            return f"Collect subproduct and keep the {params['phase_to_keep']} phase."
-        if names_text:
-            return f"Create subproduct from {names_text}."
-        return "Create subproduct."
+        details = f" Legacy phase_to_keep: {params['phase_to_keep']}." if params.get("phase_to_keep") else ""
+        materials = f" Preserved material data: {names_text}." if names_text else ""
+        return f"Legacy CollectSubProduct record requires review.{details}{materials}"
 
     return f"Perform {action or 'step'}."
 
@@ -259,11 +263,27 @@ def main_flow_steps_from_protocol(protocol_data: dict | None) -> list[dict]:
 
 
 def build_procedure_text(steps: list[dict]) -> str:
-    """Join step sentences into a numbered plain-text guide (one step per line)."""
+    """Join step sentences into a numbered plain-text workflow guide."""
     if not steps:
         return "No procedure steps yet."
     lines = []
+    previous_flow = object()
     for index, step in enumerate(steps, start=1):
+        flow_id = step.get("workflow_flow")
+        if step.get("workflow_flow_count", 1) > 1 and flow_id != previous_flow:
+            lines.append(f"Flow {flow_id}:")
+        previous_flow = flow_id
         sentence = sentence_for_step(step)
+        input_ref = _s(step.get("workflow_input_display") or step.get("workflow_input"))
+        restart_ref = _s(step.get("workflow_restart_display") or step.get("workflow_restart_at"))
+        outputs = step.get("workflow_outputs")
+        if step.get("workflow_disconnected"):
+            sentence += " This begins a disconnected component in the same source flow."
+        if input_ref:
+            sentence += f" Connected from {input_ref}."
+        if restart_ref:
+            sentence += f" Repeat restarts at {restart_ref}."
+        if isinstance(outputs, list) and outputs:
+            sentence += " Named outputs: " + _format_name_list([str(item) for item in outputs]) + "."
         lines.append(f"{index}. {sentence}")
     return "\n".join(lines)

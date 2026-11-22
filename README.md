@@ -1,6 +1,6 @@
 # 🧪 Laboratory Protocol Builder - User Guide
 
-Welcome to the **Laboratory Protocol Builder**, a professional tool designed to help you create, organize, and export chemical laboratory procedures using an intuitive "smart block" system. If it is your first using it, consider answering this [Google Form](https://forms.gle/2RoHZSrXgg8aZRDV6) to give us feedback about your experience.
+Welcome to the **Laboratory Protocol Builder**, a professional tool designed to help you create, organize, and export chemical laboratory procedures using an intuitive workflow graph editor. If it is your first using it, consider answering this [Google Form](https://forms.gle/2RoHZSrXgg8aZRDV6) to give us feedback about your experience.
 
 ## 0. Download or Set Up
 If you want to use the Interface Directly, download the Windows or Mac version [here](https://ulisboa-my.sharepoint.com/:f:/g/personal/ist187382_tecnico_ulisboa_pt/IgBbEPWlrYx1QJbgrnwBPx4-AYCU74uv_ykpcqADT8ZSn2Q?e=csxmn7).
@@ -47,7 +47,7 @@ independently of that project lockfile.
 
 ### Use pip instead of uv
 
-Use Python **3.10–3.14** on a platform supported by PySide6 6.10.2. Python 3.12 is
+Use Python **3.10-3.14** on a platform supported by PySide6 6.10.2. Python 3.12 is
 a suitable choice. From a checkout, on Linux / macOS:
 
 ```bash
@@ -95,17 +95,18 @@ The installed package includes the LinkML schema, default complex actions,
 AIedu configuration example, and compiled Qt icon resources. Runtime asset paths
 are independent of the directory from which LabProGen is launched.
 
-The editor, export and validation use `action_data_model.yaml` (version 1.10.0),
-including its 48 classes. Separation methods have their own typed fields; sieve
-operations use `Separate` → `Sieving`, and subproduct collection records the
-phase to retain. Addition quantities belong to the chemicals.
+The editor, export and validation use `action_data_model.yaml` (version 3.1.0),
+including its 50 classes. Separation methods define their own named outputs;
+sieve operations use `Separate` → `Sieving`. Legacy subproduct data and
+`phase_to_keep` values are retained for review. Addition quantities belong to
+the chemicals.
 
 Older action/type aliases and unambiguous structures are converted on import.
 Incomplete or incompatible records remain editable but must be reviewed before
-strict export: for example, choose a retained separation phase, resolve obsolete
+strict export: for example, review legacy separation phase data, resolve obsolete
 polymer fields, or replace a `Dispersion` with an appropriate current entity
 without losing its composition. The application does not invent missing values.
-Exports retain canvas metadata for round-trip editing;
+Native protocol exports retain canvas metadata for round-trip editing;
 normalized activities use the schema's `laboratory_actions` relation.
 See [schema and attribution](schema/README.md).
 
@@ -149,7 +150,7 @@ only a flat sequence remain flat, even when the local dictionary contains a
 matching sequence. Dictionary import registers reusable definitions without
 matching or grouping existing actions; insert an instance through Add Action.
 A dictionary (`complex_action_name`, `steps`, `parameters`) must be opened with
-Import Complex Action Dictionary, rather than Import Protocol. Tools that strip
+Import Complex Action, rather than Import Protocol. Tools that strip
 LabProGen envelope metadata cannot preserve
 this grouping. Inconsistent groups produce import warnings while retaining their
 actions and markers; unsupported metadata versions are rejected before replacing
@@ -223,73 +224,74 @@ uv run python scripts/build_schema_map.py   # writes site/index.html
 
 
 ## 1. Overview
-This application allows you to build logical flowcharts for experiments. Each block represents either a physical action (e.g., stirring, heating) or a chemical entity (e.g., substances, solutions). The system automatically handles snapping, alignment, and logic rules to ensure your protocol is consistent.
+
+This application allows you to build logical workflow graphs for experiments.
+Each action node represents a physical action (e.g., stirring, heating), while
+chemical entities (e.g., substances, solutions, and materials) are attached to
+compatible actions. The system handles connections and validation rules to help
+ensure your protocol is consistent.
 
 ---
 
 ## 2. Top Toolbar Functions
 
-There are four main buttons at the top of the interface:
+There are five main buttons at the top of the interface:
 
-1.  **`+ Add Action`**: Opens a menu to select a new step. Actions are divided into **Elementary Actions** and **Support Actions**.
-2.  **`🧪 Add Chemical`**: Opens a menu to add chemical entities (Substances, Solutions, Materials, etc.) to be used as ingredients.
-3.  **`📥 Export Protocol`**: Saves your design to a `.json` file. A window will appear allowing you to choose the file name and the destination folder.
-4.  **`📂 Import Protocol`**: Loads a saved protocol, reconstructing action flows, chemical associations and explicit complex-action groups, then arranging the canvas layout.
-
----
-
-## 3. Block Color Scheme
-
-Colors identify the function of each element at a glance:
-
-*   **🟧 Orange**: Represents the **Start (First Block)** of a chain.
-*   **🟪 Purple**: Represents **Elementary Actions**.
-*   **🟦 Blue**: Represents **Support Actions**.
-*   **🟩 Green**: Represents **Chemical Entities**.
+1. **`+ Add Action`**: Opens a menu to select a new step. Actions are divided into **Elementary Actions** and **Support Actions**.
+2. **`📥 Export Protocol`**: Saves your design to a `.json` file. A window will appear allowing you to choose the file name and the destination folder.
+3. **`📝 Generate Article`**: Generates article text from the current protocol.
+4. **`📂 Import Protocol`**: Loads a saved protocol, reconstructing its workflow graph, chemical associations and explicit complex-action groups, then restoring the saved layout.
+5. **`📖 Import Complex Action`**: Imports a reusable Complex Action definition.
 
 ---
 
-## 4. Interacting with Blocks
+## 3. Graph Color Scheme
 
-### Drag and Snap
-You can move any block freely. When you bring one block close to another, they will "magnetically" snap together:
-*   **Horizontal**: Blocks snap side-to-side to create a sequence.
-*   **Vertical**: Vertical actions allow a flow to come from above. If you drop a block on the top half of another, it links from above creating a vertical sequence.
-*   **Chemicals**: Must be dropped **directly on top** of a compatible action block. They will automatically snap to the bottom (for horizontal actions) or to the left side (for vertical actions).
+Colors identify the function of each action at a glance:
+
+* **🟧 Orange**: An action with no incoming connection.
+* **🟪 Purple**: Other actions, including **Separate**.
+* **🟦 Blue**: **Support Actions** and **Repeat**.
+* **🟩 Teal**: Members of a complex-action group.
+
+---
+
+## 4. Interacting with Actions
+
+### Moving and Connecting
+You can move any action node freely; moving it changes only its layout. Create a
+connection by dragging an output port to an input port. A **Separate** action
+has named output ports for its selected method.
 
 ### Right-Click Menu
-Right-clicking a block opens a context menu:
-*   **Set Vertical / Set Horizontal**: Changes the direction the block points. This is disabled if the block is currently connected to a chain.
-*   **Make it First / Unmark as First**: Defines the block as an entry point. It will turn orange and disconnect from previous blocks. You can have multiple first blocks for different chains.
-*   **Add Subproduct Branch**: (Exclusive to the *Separate* action) Creates a secondary vertical output for materials resulting from a separation.
-*   **Delete**: Removes the block and automatically repairs the chain.
+Right-clicking an action opens a context menu:
+* **Edit action**: Opens the action's property form.
+* **Chemical entities**: Opens the chemical editor when the action supports a compatible chemical relationship.
+* **Set restart target**: Sets the target for a **Repeat** action.
+* **Complex-action membership**: Edits or removes group membership where applicable.
+* **Delete action**: Removes the action.
 
 ### Editing Details
-**Double-click** any block to open its property form. You can define parameters such as:
-*   **Values & Units**: Enter numbers and select units (e.g., °C/°F for temperature, min/h/s for duration, g/mL/mol for chemicals).
-*   **Dropdowns**: Choose specific types for stirring or addition methods.
+**Double-click** any action to open its property form. You can define parameters such as:
+* **Values & Units**: Enter numbers and select units (e.g., °C/°F for temperature, min/h/s for duration, g/mL/mol for chemicals).
+* **Dropdowns**: Choose specific types for stirring or addition methods.
 
 ---
 
 ## 5. Advanced Features
 
-### Moving Entire Chains (Ctrl + Drag)
-*   Dragging a block normally moves only that specific block (it will detach from its chain).
-*   Holding the **`Ctrl`** key while dragging a block moves **the entire connected cluster** (everything attached horizontally or vertically) as a single unit.
-
-### Influence System (Badges)
-Support actions (like Temperature) affect all blocks that follow them. You will see small colored labels (e.g., **CT1**, **CA1**) in the corners:
-*   **Priority**: If a block is influenced by both a horizontal and a vertical chain of the same type, the **horizontal influence takes priority**.
+### Moving Nodes
+Dragging an action node changes its position without changing its workflow connections.
 
 ### Navigation
-*   **Zoom**: Use the mouse wheel while holding **`Ctrl`**, or use the **`+`** and **`-`** buttons in the top-right corner.
-*   **Pan**: Click and hold the **Middle Mouse Button (Scroll Wheel)** on the background to "pull" and navigate through the workspace.
+* **Zoom**: Use the mouse wheel while holding **`Ctrl`**, or use the **`+`** and **`-`** controls on the canvas.
+* **Pan**: Click and hold the **Middle Mouse Button (Scroll Wheel)** on the background to navigate through the workspace.
 
 ---
 
 ## 6. Constraints & Validation
-1.  **Subproducts**: These are anchored to the *Separate* action. They cannot be moved individually and must specify the phase to retain before strict export.
-2.  **Chemical Connections**: An action accepts Chemical Blocks when its concrete LinkML class has a primary chemical relation to `ChemicalEntity` or a compatible subclass. The relation is identified by `labprogen_chemical_attachment` metadata, with `chemical` as the fallback for the current unannotated schema. The current schema permits *Add* and *Continuous Addition*. Continuous addition also offers an inline chemical list; use one representation per action. Requiredness is checked separately. Imported incompatible links are retained for review and rejected by strict validation. See [action capabilities](docs/models.md#action-capabilities).
+1. **Legacy subproducts**: `CollectSubProduct` and `phase_to_keep` data from older protocols are retained for review and may need to be resolved before strict export.
+2. **Chemical connections**: An action accepts chemical entities when its concrete LinkML class has a primary chemical relation to `ChemicalEntity` or a compatible subclass. The relation is identified by `labprogen_chemical_attachment` metadata, with `chemical` as the fallback for the current unannotated schema. The current schema permits *Add* and *Continuous Addition*. Continuous addition also offers an inline chemical list; use one representation per action. Requiredness is checked separately. Imported incompatible links are retained for review and rejected by strict validation. See [action capabilities](docs/models.md#action-capabilities).
 
 ---
 *User Manual for Laboratory Protocol Builder*

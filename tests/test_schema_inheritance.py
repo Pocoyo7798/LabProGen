@@ -56,7 +56,7 @@ def test_constraints_include_inherited_mixins_and_required_overrides(schema):
         ),
         (
             "Separate",
-            {"type": "Separate", "method": {"type": "Filtration", "phase_to_keep": "Solid",
+            {"type": "Separate", "id": "sep-1", "method": {"type": "Filtration",
                                                "filter_pore_size": "1 µm"}},
             {"method": {"type": "Filtration", "phase_to_keep": "Organic"}},
         ),

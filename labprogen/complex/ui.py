@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -11,6 +13,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -19,16 +22,17 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from PySide6.QtCore import QTimer, Qt
 
 from labprogen.ui.block import field_label
-from .fields import LOCKED_FIELD_TOOLTIP, LOCKED_LABEL_STYLE, ParameterValueEditor
+from .fields import LOCKED_FIELD_TOOLTIP, LOCKED_LABEL_STYLE, value_to_text
 from .actions import (
     ComplexActionDefinition,
     ComplexActionParameter,
     ComplexActionRegistry,
     apply_parameters_to_member_blocks,
     build_parameter_bindings,
-    collect_flow_steps_from_editor,
+    validate_complex_step_relationships,
     build_instance_parameters,
     bindings_for_instance_section,
     iter_instance_dialog_sections,
@@ -42,7 +46,6 @@ from .actions import (
     validate_instance_parameters,
 )
 from labprogen.core.model import field_config
-from labprogen.ui.editor import Editor
 
 _BUTTON_STYLE = (
     "QPushButton {"
@@ -67,20 +70,26 @@ def _configure_parameter_dialog_size(
     *,
     extra_header_height: int = 0,
 ) -> None:
-    """Give parameter dialogs a usable default viewport instead of a tiny strip."""
-    min_width = 560
-    min_height = 560 + extra_header_height
-    width = 680
-    height = 760 + extra_header_height
-    screen = QApplication.primaryScreen()
-    if screen is not None:
-        available = screen.availableGeometry()
-        width = min(width, max(min_width, available.width() - 80))
-        height = min(height, max(min_height, available.height() - 80))
-    dialog.setMinimumSize(min_width, min(min_height, height))
-    dialog.resize(width, height)
-    scroll.setMinimumHeight(max(320, height - 280))
+    """Fit compact forms to their content and cap long forms to the screen."""
+    del extra_header_height
+    scroll.setMinimumHeight(80)
     scroll.setWidgetResizable(True)
+
+    def fit() -> None:
+        screen = dialog.screen() or QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen is not None else None
+        max_width = max(400, available.width() - 48) if available else 1100
+        max_height = max(260, available.height() - 64) if available else 850
+        dialog.setMinimumSize(400, 180)
+        dialog.setMaximumSize(max_width, max_height)
+        dialog.adjustSize()
+        hint = dialog.sizeHint()
+        width = min(max_width, max(400, hint.width()))
+        height = min(max_height, max(180, hint.height()))
+        dialog.resize(width, height)
+        scroll.setMaximumHeight(max(80, height - 180))
+
+    QTimer.singleShot(0, fit)
 
 
 def _add_action_section(
@@ -114,6 +123,84 @@ def _add_empty_step_note(form: QFormLayout, *, text: str | None = None) -> None:
     form.addRow(note)
 
 
+def _add_schema_rule_notes(form: QFormLayout, action: str | None) -> None:
+    if not action:
+        return
+    from labprogen.ui.schema_fields import SchemaRecordDialog
+
+    for text in SchemaRecordDialog._conditional_requirement_notes(action):
+        note = QLabel(text)
+        note.setWordWrap(True)
+        note.setStyleSheet(
+            "QLabel { color: #475569; background: #f8fafc; "
+            "border-left: 3px solid #6b4cff; padding: 6px 9px; }"
+        )
+        form.addRow(note)
+
+
+def _relationship_label(text: str, parent) -> QLabel:
+    label = QLabel(text, parent)
+    label.setWordWrap(True)
+    label.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+    label.setStyleSheet(
+        "QLabel { color: #475569; background: #f1f5f9; border: 1px solid #d8dee8; "
+        "border-radius: 4px; padding: 5px 8px; }"
+    )
+    return label
+
+
+def _add_relationship_rows(
+    form: QFormLayout,
+    step: dict,
+    sibling_steps: list[dict],
+    parent,
+) -> None:
+    """Show graph-owned references as readable, non-editable action labels."""
+    from labprogen.core.config import action_display_name
+
+    params = step.get("params") if isinstance(step.get("params"), dict) else {}
+    action = str(step.get("action", ""))
+    id_to_step = {
+        str((candidate.get("params") or {}).get("id")): candidate
+        for candidate in sibling_steps
+        if isinstance(candidate, dict)
+        and isinstance(candidate.get("params"), dict)
+        and candidate["params"].get("id") is not None
+    }
+    input_ref = params.get("input")
+    if isinstance(input_ref, str) and input_ref.strip():
+        source_id, separator, output_name = input_ref.partition(".")
+        source = id_to_step.get(source_id)
+        if source is None:
+            input_summary = "Unresolved input target"
+        else:
+            source_name = action_display_name(str(source.get("action", "Action")))
+            input_summary = f"{source_name} action"
+            if separator:
+                input_summary = f"{source_name} · {output_name} output"
+    else:
+        input_summary = "No input connected"
+    input_required = bool(field_config("input", action).get("required"))
+    form.addRow(
+        f"Input connection{' *' if input_required else ''}:",
+        _relationship_label(input_summary, parent),
+    )
+
+    restart_ref = params.get("restart_at")
+    if restart_ref:
+        target = id_to_step.get(str(restart_ref))
+        restart_summary = (
+            f"{action_display_name(str(target.get('action', 'Action')))} action"
+            if target is not None else "Unresolved restart target"
+        )
+        restart_required = bool(field_config("restart_at", action).get("required"))
+        form.addRow(
+            f"Repeat restart target{' *' if restart_required else ''}:",
+            _relationship_label(restart_summary, parent),
+        )
+
+
 class ComplexActionFinalizeDialog(QDialog):
     """Single dialog: complex action name + grouped parameter configuration."""
 
@@ -122,12 +209,14 @@ class ComplexActionFinalizeDialog(QDialog):
         steps: list[dict],
         *,
         registry: ComplexActionRegistry | None = None,
+        initial_name: str = "",
         parent=None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Define Complex Action")
         self._steps = steps
         self._registry = registry or get_complex_action_registry()
+        self._initial_name = initial_name
         self._bindings = build_parameter_bindings(steps)
         self.definition: ComplexActionDefinition | None = None
 
@@ -143,6 +232,7 @@ class ComplexActionFinalizeDialog(QDialog):
         name_layout = QFormLayout(name_group)
         self._name_edit = QLineEdit()
         self._name_edit.setPlaceholderText("Unique name for this complex action...")
+        self._name_edit.setText(initial_name)
         name_layout.addRow("Name:", self._name_edit)
         root.addWidget(name_group)
 
@@ -154,7 +244,6 @@ class ComplexActionFinalizeDialog(QDialog):
         _configure_parameter_dialog_size(self, scroll, extra_header_height=80)
 
         self._display_edits: dict[int, QLineEdit] = {}
-        self._value_editors: dict[int, ParameterValueEditor] = {}
         self._editable_checks: dict[int, QCheckBox] = {}
 
         grouped: dict[int, list[tuple[int, ComplexActionParameter]]] = {}
@@ -171,6 +260,18 @@ class ComplexActionFinalizeDialog(QDialog):
                 step_index=step_index,
                 show_separator=position > 0,
             )
+            _add_schema_rule_notes(form, str(step.get("action", "")))
+            _add_relationship_rows(form, step, self._steps, self)
+            if items or not is_complex_action_step(step):
+                editable = QCheckBox("Allow parameter editing for this step", self)
+                # Older dictionaries stored one editable flag per binding. A mixed
+                # legacy step is normalized to editable if any binding was editable.
+                editable.setChecked(any(binding.editable for _, binding in items) if items else True)
+                editable.setToolTip(
+                    "When enabled, every configurable parameter in this action step can be edited when the complex action is used."
+                )
+                self._editable_checks[step_index] = editable
+                form.addRow(editable)
             if not items:
                 if is_complex_action_step(step):
                     _add_empty_step_note(
@@ -182,20 +283,17 @@ class ComplexActionFinalizeDialog(QDialog):
                 continue
             for binding_index, binding in items:
                 self._display_edits[binding_index] = QLineEdit(binding.display_name)
-                form.addRow("Label:", self._display_edits[binding_index])
+                required = bool(field_config(binding.param_key.lower(), binding.action).get("required"))
+                form.addRow("Display name:", self._display_edits[binding_index])
 
-                editor = ParameterValueEditor(binding, parent=self, read_only=False)
-                self._value_editors[binding_index] = editor
-                form.addRow("Value:", editor.widget)
-
-                editable = QCheckBox("Editable when used in protocols")
-                editable.setChecked(binding.editable)
-                editable.setStyleSheet(
-                    "QCheckBox { spacing: 8px; padding: 4px 0 8px 0; color: #334155; }"
-                    "QCheckBox::indicator { width: 16px; height: 16px; }"
+                field_name = binding.display_name or field_label(binding.param_key, binding.action)
+                value_label = QLabel(value_to_text(binding.value), self)
+                value_label.setWordWrap(True)
+                value_label.setStyleSheet(
+                    "QLabel { color: #475569; background: #f1f5f9; border: 1px solid #d8dee8; "
+                    "border-radius: 4px; padding: 5px 8px; }"
                 )
-                self._editable_checks[binding_index] = editable
-                form.addRow(editable)
+                form.addRow(f"{field_name}{' *' if required else ''}:", value_label)
 
         scroll_layout.addStretch()
         scroll.setWidget(scroll_content)
@@ -215,11 +313,6 @@ class ComplexActionFinalizeDialog(QDialog):
     def _collect_bindings(self) -> list[ComplexActionParameter]:
         updated: list[ComplexActionParameter] = []
         for index, binding in enumerate(self._bindings):
-            value = self._value_editors[index].value()
-            config = field_config(binding.param_key.lower(), binding.action)
-            unit = binding.unit
-            if config.get("type") == "unit" and isinstance(value, str) and " " in value:
-                unit = value.rsplit(" ", 1)[-1]
             updated.append(
                 ComplexActionParameter(
                     step_index=binding.step_index,
@@ -227,10 +320,10 @@ class ComplexActionFinalizeDialog(QDialog):
                     param_key=binding.param_key,
                     display_name=self._display_edits[index].text().strip()
                     or field_label(binding.param_key, binding.action),
-                    editable=self._editable_checks[index].isChecked(),
-                    unit=unit,
+                    editable=self._editable_checks[binding.step_index].isChecked(),
+                    unit=binding.unit,
                     default_value=binding.default_value,
-                    value=value,
+                    value=binding.value,
                 )
             )
         return updated
@@ -251,13 +344,20 @@ class ComplexActionFinalizeDialog(QDialog):
 
 
 class ComplexActionFlowEditorDialog(QDialog):
-    """Flow builder for a new complex action (structure only, no param dialogs)."""
+    """Complex-action builder that embeds the primary semantic graph editor."""
 
-    def __init__(self, parent=None, *, registry: ComplexActionRegistry | None = None) -> None:
+    def __init__(
+        self,
+        parent=None,
+        *,
+        registry: ComplexActionRegistry | None = None,
+        initial_name: str = "",
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("New Complex Action - Flow")
+        self.setWindowTitle("New Complex Action")
         self.resize(1200, 820)
         self._registry = registry or get_complex_action_registry()
+        self._initial_name = initial_name
         self._parent_editor = parent if parent is not None and hasattr(parent, "complex_action_groups") else None
         self.definition: ComplexActionDefinition | None = None
 
@@ -265,9 +365,15 @@ class ComplexActionFlowEditorDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        self._flow_editor = Editor()
-        self._flow_editor.set_complex_action_builder_mode(True)
-        layout.addWidget(self._flow_editor.container, 1)
+        from labprogen.ui.workflow_graph import WorkflowGraphDialog
+
+        self._graph_editor = WorkflowGraphDialog(
+            {"flows": [{"flow_id": 1, "type": "horizontal", "steps": []}]},
+            self,
+            embedded=True,
+        )
+        self._flow_editor = self._graph_editor  # Compatibility for integrations inspecting the builder.
+        layout.addWidget(self._graph_editor, 1)
 
         button_bar = QWidget()
         button_layout = QHBoxLayout(button_bar)
@@ -281,23 +387,59 @@ class ComplexActionFlowEditorDialog(QDialog):
         button_layout.addWidget(cancel_btn)
 
         continue_btn = QPushButton("Continue to Parameters")
-        continue_btn.setMinimumSize(180, 36)
+        continue_btn.setMinimumSize(120, 36)
         continue_btn.setStyleSheet(_BUTTON_STYLE)
         continue_btn.clicked.connect(self._continue_to_parameters)
+        continue_btn.setText("Continue")
         button_layout.addWidget(continue_btn)
         layout.addWidget(button_bar)
 
     def _continue_to_parameters(self) -> None:
-        steps = collect_flow_steps_from_editor(self._flow_editor)
+        steps = self._collect_graph_steps()
         if not steps:
             QMessageBox.warning(
                 self,
-                "Empty Flow",
-                "Add at least one action to the flow before continuing.",
+                "Empty Procedure",
+                "Add at least one action before continuing.",
             )
             return
 
-        finalize = ComplexActionFinalizeDialog(steps, registry=self._registry, parent=self)
+        graph = self._graph_editor.graph
+        flow = graph.flows[graph._main_procedure_record_index()]
+        if flow.component_count != 1:
+            QMessageBox.warning(
+                self,
+                "Connect the procedure",
+                "A complex action must be one connected procedure with one starting action. "
+                f"The graph currently has {flow.component_count} disconnected components. "
+                "Connect each action through its graph ports; no links are added automatically.",
+            )
+            return
+        invalid_nodes = [node for node in graph.nodes.values() if node.diagnostics]
+        if invalid_nodes:
+            from labprogen.core.config import action_display_name
+
+            details = "\n".join(
+                f"{action_display_name(node.action)}: " + "; ".join(node.diagnostics)
+                for node in invalid_nodes
+            )
+            QMessageBox.warning(self, "Invalid procedure relationships", details)
+            return
+        relationship_errors = validate_complex_step_relationships(steps)
+        if relationship_errors:
+            QMessageBox.warning(
+                self,
+                "Invalid procedure relationships",
+                "\n".join(relationship_errors),
+            )
+            return
+
+        finalize = ComplexActionFinalizeDialog(
+            steps,
+            registry=self._registry,
+            initial_name=self._initial_name,
+            parent=self,
+        )
         if finalize.exec() != QDialog.DialogCode.Accepted or finalize.definition is None:
             return
 
@@ -311,11 +453,16 @@ class ComplexActionFlowEditorDialog(QDialog):
                 self._parent_editor,
                 self.definition.name,
                 self.definition.parameters,
-                source_editor=self._flow_editor,
             )
-
-        self._offer_dictionary_export(self.definition)
         self.accept()
+
+    def _collect_graph_steps(self) -> list[dict]:
+        graph = self._graph_editor.graph
+        flow = graph.flows[graph._main_procedure_record_index()]
+        return [
+            {"action": graph.nodes[key].action, "params": copy.deepcopy(graph.nodes[key].params)}
+            for key in flow.node_keys
+        ]
 
     def _offer_dictionary_export(self, definition: ComplexActionDefinition) -> None:
         answer = QMessageBox.question(
@@ -357,9 +504,18 @@ class ComplexActionFlowEditorDialog(QDialog):
             )
 
 
-def start_new_complex_action_wizard(parent=None) -> ComplexActionDefinition | None:
-    """Open the full new-complex-action wizard; return the saved definition or None."""
-    dialog = ComplexActionFlowEditorDialog(parent=parent)
+def start_new_complex_action_wizard(
+    parent=None, *, registry: ComplexActionRegistry | None = None
+) -> ComplexActionDefinition | None:
+    """Ask for a name, open the independent builder, and return a saved definition."""
+    name, accepted = QInputDialog.getText(parent, "New Complex Action", "Complex action name:")
+    if not accepted:
+        return None
+    name = name.strip()
+    if not name:
+        QMessageBox.warning(parent, "Name required", "Enter a name before building a complex action.")
+        return None
+    dialog = ComplexActionFlowEditorDialog(parent=parent, registry=registry, initial_name=name)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
     return dialog.definition
@@ -376,8 +532,11 @@ class ComplexActionUseDialog(QDialog):
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle(definition.name)
+        from labprogen.core.config import action_display_name
+
+        self.setWindowTitle(action_display_name(definition.name))
         self._definition = definition
+        self._registry = get_complex_action_registry()
         self._bindings = build_instance_parameters(
             definition,
             initial_parameters,
@@ -387,7 +546,7 @@ class ComplexActionUseDialog(QDialog):
         root.setContentsMargins(20, 20, 20, 20)
         root.setSpacing(12)
 
-        title = QLabel(f"Complex Action: {definition.name}")
+        title = QLabel(f"Complex Action: {action_display_name(definition.name)}")
         title.setStyleSheet("font-size: 15px; font-weight: 700; color: #0f766e;")
         root.addWidget(title)
 
@@ -397,7 +556,7 @@ class ComplexActionUseDialog(QDialog):
         scroll_layout = QVBoxLayout(scroll_content)
         _configure_parameter_dialog_size(self, scroll)
 
-        self._value_editors: dict[int, ParameterValueEditor] = {}
+        self._parameter_value_labels: dict[int, QLabel] = {}
         sections = iter_instance_dialog_sections(definition)
 
         for position, section in enumerate(sections):
@@ -408,18 +567,39 @@ class ComplexActionUseDialog(QDialog):
                 step_index=section.display_index,
                 show_separator=position > 0,
             )
+            _add_schema_rule_notes(form, section.action_id)
+            relationship_steps = self._steps_for_section(section)
+            raw_step = self._raw_step_for_section(section)
+            if raw_step is not None and relationship_steps is not None:
+                _add_relationship_rows(form, raw_step, relationship_steps, self)
             if not items:
                 _add_empty_step_note(form)
                 continue
+            can_edit = any(binding.editable for _binding_index, binding in items)
             for binding_index, binding in items:
-                editor = ParameterValueEditor(binding, parent=self, read_only=not binding.editable)
-                self._value_editors[binding_index] = editor
-
-                label = QLabel(binding.display_name + ":")
+                required = bool(field_config(binding.param_key.lower(), binding.action).get("required"))
+                label = QLabel(binding.display_name + (" *" if required else ""))
                 if not binding.editable:
                     label.setStyleSheet(LOCKED_LABEL_STYLE)
                     label.setToolTip(LOCKED_FIELD_TOOLTIP)
-                form.addRow(label, editor.widget)
+                value_label = QLabel(value_to_text(binding.value), self)
+                value_label.setObjectName(f"complex_parameter_value_{binding_index}")
+                value_label.setWordWrap(True)
+                value_label.setStyleSheet(
+                    "QLabel { color: #475569; background: #f1f5f9; border: 1px solid #d8dee8; "
+                    "border-radius: 4px; padding: 5px 8px; }"
+                )
+                if not binding.editable:
+                    value_label.setToolTip(LOCKED_FIELD_TOOLTIP)
+                self._parameter_value_labels[binding_index] = value_label
+                form.addRow(label, value_label)
+            if can_edit:
+                edit_button = QPushButton("Edit parameters…", self)
+                edit_button.clicked.connect(
+                    lambda _checked=False, selected_section=section, selected_items=items:
+                    self._edit_step_parameters(selected_section, selected_items)
+                )
+                form.addRow(edit_button)
 
         scroll_layout.addStretch()
         scroll.setWidget(scroll_content)
@@ -438,11 +618,7 @@ class ComplexActionUseDialog(QDialog):
 
     def _collect_bindings(self) -> list[ComplexActionParameter]:
         updated: list[ComplexActionParameter] = []
-        for index, binding in enumerate(self._bindings):
-            if binding.editable:
-                value = self._value_editors[index].value()
-            else:
-                value = binding.value
+        for binding in self._bindings:
             updated.append(
                 ComplexActionParameter(
                     step_index=binding.step_index,
@@ -452,11 +628,103 @@ class ComplexActionUseDialog(QDialog):
                     editable=binding.editable,
                     unit=binding.unit,
                     default_value=binding.default_value,
-                    value=value,
+                    value=copy.deepcopy(binding.value),
                     host_step_index=binding.host_step_index,
                 )
             )
         return updated
+
+    def _raw_step_for_section(self, section):
+        if section.top_step_index is not None:
+            return self._definition.steps[section.top_step_index]
+        if section.host_step_index is None or section.inner_step_index is None:
+            return None
+        outer = self._definition.steps[section.host_step_index]
+        nested_name = str((outer.get("params") or {}).get("complex_action_name", ""))
+        nested = self._registry.get(nested_name)
+        if nested is not None and section.inner_step_index < len(nested.steps):
+            return nested.steps[section.inner_step_index]
+        return None
+
+    def _steps_for_section(self, section):
+        if section.top_step_index is not None:
+            return self._definition.steps
+        if section.host_step_index is None:
+            return None
+        outer = self._definition.steps[section.host_step_index]
+        nested_name = str((outer.get("params") or {}).get("complex_action_name", ""))
+        nested = self._registry.get(nested_name)
+        return nested.steps if nested is not None else None
+
+    def _edit_step_parameters(
+        self,
+        section,
+        items: list[tuple[int, ComplexActionParameter]],
+    ) -> None:
+        """Edit one step through the same LinkML form used by the main graph."""
+        action = section.action_id
+        if not action:
+            return
+        from labprogen.linkml.adapter import (
+            get_linkml_slot,
+            get_linkml_step_class,
+            normalize_action_to_linkml,
+        )
+        from labprogen.ui.schema_fields import SchemaRecordDialog
+
+        raw_step = self._raw_step_for_section(section)
+        action_class = get_linkml_step_class(action)
+        if action_class is None:
+            QMessageBox.warning(self, "Invalid action", f"{section.action_name} has no LinkML action class.")
+            return
+        params = copy.deepcopy((raw_step or {}).get("params") or {})
+        for _index, binding in items:
+            slot = get_linkml_slot(binding.param_key, action)
+            if slot:
+                params[slot] = copy.deepcopy(binding.value)
+        initial = {"type": action_class, **normalize_action_to_linkml(action, params)}
+        initial["id"] = params.get("id") or f"complex_step_{section.display_index + 1}"
+        for key in ("input", "restart_at"):
+            if key in params:
+                initial[key] = copy.deepcopy(params[key])
+
+        dialog = SchemaRecordDialog(
+            action_class,
+            initial,
+            self,
+            hidden_slots={"id", "input", "restart_at"},
+        )
+        from labprogen.core.config import action_display_name
+
+        dialog.setWindowTitle(f"Edit {action_display_name(action)} parameters")
+        for _index, binding in items:
+            if binding.editable:
+                continue
+            slot = get_linkml_slot(binding.param_key, action)
+            widget = dialog.trackers.get(slot)
+            if widget is None:
+                continue
+            set_read_only = getattr(widget, "set_read_only", None)
+            if callable(set_read_only):
+                set_read_only(True)
+            elif callable(getattr(widget, "setReadOnly", None)):
+                widget.setReadOnly(True)
+            else:
+                widget.setEnabled(False)
+            widget.setToolTip(LOCKED_FIELD_TOOLTIP)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.value:
+            dialog.deleteLater()
+            return
+        for index, binding in items:
+            if not binding.editable:
+                continue
+            slot = get_linkml_slot(binding.param_key, action)
+            if slot in dialog.value:
+                binding.value = copy.deepcopy(dialog.value[slot])
+                value_label = self._parameter_value_labels.get(index)
+                if value_label is not None:
+                    value_label.setText(value_to_text(binding.value))
+        dialog.deleteLater()
 
     def _accept(self) -> None:
         parameters = self._collect_bindings()

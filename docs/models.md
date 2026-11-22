@@ -40,6 +40,18 @@ because the installed LinkML metamodel does not support it. No source schema is
 rewritten. Generated models reject extra fields; the application retains its
 strict unknown-field checks and official LinkML validation.
 
+## Form presentation
+
+Action forms show every declared action parameter directly, including optional
+process settings. Required markers come from the class-scoped LinkML contract.
+Chemical-entity forms keep common identity and preparation fields visible,
+including name, quantity, preparation, identifiers and composition. Optional
+specialist characterization fields stay under `Advanced Options` on those
+forms. This is an explicit presentation grouping because the schema has no
+advanced-field annotation; all field values remain in the form draft and are
+preserved when saved. Action fields are never hidden solely because they are
+optional.
+
 ## Application boundaries
 
 | Layer | Responsibility |
@@ -48,7 +60,7 @@ strict unknown-field checks and official LinkML validation.
 | `linkml.models` | Look up generated classes and adapt semantic dictionaries with `to_model`. |
 | `core.actions` / `core.chemicals` | Editable draft adapters with `.params`, attached chemicals, subproduct operations and serialization. Their `.model_class` and `.to_model()` refer to generated models. |
 | `linkml.loader` / `core.model` | Official `SchemaView` induced slots, class-scoped field contracts, presentation merging and draft defaults from generated fields. Blank drafts are editing placeholders, not invented semantic values. |
-| `core.protocol` | Application flows and canvas envelopes, import/export orchestration. These do not correspond directly to the schema's single `LabProcedure` record. |
+| `core.protocol` | Native protocol envelope and import/export orchestration. The LinkML `LabProcedure` contains one action collection; legacy canvas segments are consolidated into that collection when opened in the graph editor. |
 | `complex` | User-defined grouping, bindings, registry and editing behavior, which are application concepts. |
 | `ui` | Existing PySide6 widgets, canvas behavior and dialogs. No GUI code is generated. |
 
@@ -56,6 +68,20 @@ A new schema class gets a typed Python representation after regeneration.
 Supporting its particular behavior or visual placement can still require normal
 application changes. Legacy name aliases, unit display preferences and lossless
 migration rules remain application code.
+
+The native JSON envelope retains its historical `flows` key for file
+compatibility. In the graph editor, ordinary legacy segments are merged into
+one `LabProcedure`; each old segment start remains disconnected unless it had
+an explicit valid action relationship. Preparation procedures attached to a
+chemical entity (`chemical_block_id`) remain separate nested procedures.
+Original segment metadata is kept in `graph_layout`, which is excluded from
+LinkML semantic export.
+
+`input` remains optional so an action can be the root of a disconnected graph
+component. The schema's current `LabProcedure` description still says every
+action after the first states its input; that prose is stricter than the
+formal slot and application behavior, and was left unchanged to keep this
+editor task from modifying the schema.
 
 Example:
 

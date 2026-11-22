@@ -50,7 +50,7 @@ def test_check_detects_missing_and_stale_output_without_overwriting(tmp_path):
 
 def test_all_schema_classes_fields_required_flags_and_enums_are_generated():
     schema = load_linkml_schema()
-    assert len(schema["classes"]) == 48
+    assert len(schema["classes"]) == 50
     for name in schema["classes"]:
         cls = model_class(name)
         constraints = class_slot_constraints(name)
@@ -78,10 +78,11 @@ def test_inheritance_mixins_and_relaxed_required_slots_match_schema():
 
 def test_polymorphic_relations_and_structured_properties_are_preserved():
     data = {"protocol_name": "água", "laboratory_actions": [
-        {"type": "Add", "chemical": [{"type": "Cell", "passage_number": 3,
+        {"type": "Add", "id": "a1", "chemical": [{"type": "Cell", "passage_number": 3,
          "genetic_modifications": [{"construct": "pLab"}]}], "duration": "1 s",
-         "add_type": "Normal", "open_flame": "False"},
-        {"type": "Separate", "method": {"type": "Sieving", "size_range": "1 mm", "phase_to_keep": "Oversize"}},
+         "add_type": "Dropwise", "open_flame": "False"},
+        {"type": "Separate", "id": "a2", "input": "a1",
+         "method": {"type": "Sieving", "size_range": "1 mm"}},
     ]}
     obj = to_model(data, "LabProcedure")
     assert isinstance(obj.laboratory_actions[0], models.Add)
@@ -110,13 +111,13 @@ def test_models_validate_fields_but_do_not_replace_strict_schema_validation():
     assert any(m.code == "validation.wrong_type" for m in validate_linkml_protocol(source))
     assert source == before
     # Required list presence and non-empty content are separate constraints.
-    models.Add(chemical=[], duration="1 s", add_type="Normal", open_flame="False")
-    missing = {"flows": [{"steps": [{"action": "Add", "params": {"duration": "1 s", "add_type": "Normal", "open_flame": "False"}}]}]}
+    models.Add(id="a1", chemical=[], add_type="Normal", open_flame="False")
+    missing = {"flows": [{"steps": [{"action": "Add", "params": {"add_type": "Normal", "open_flame": "False"}}]}]}
     assert any(m.level == "error" for m in validate_linkml_protocol(missing))
 
 
 def test_business_objects_are_drafts_adapted_to_generated_models():
-    draft = Add(duration="1 s", type="Normal", open_flame="False")
+    draft = Add(type="Normal", open_flame="False")
     assert draft.model_class is models.Add
     with pytest.raises(ValidationError):
         draft.to_model()
@@ -148,7 +149,7 @@ def test_schema_evolution_is_generated_without_changing_official_schema(tmp_path
     assert main(["--schema", str(source), "--output", str(target)]) == 0
     assert generate_source(source) == target.read_text(encoding="utf-8")
     module = load_generated(target, "temporary_generated_model")
-    obj = module.Heating(temperature=37.5, duration=5, stages=[1, 2], enabled=True,
+    obj = module.Heating(id="heat-1", temperature=37.5, duration=5, stages=[1, 2], enabled=True,
                          chemical={"type": "Cell", "test_score": 0.9})
     assert isinstance(obj, module.Action)
     assert obj.temperature == 37.5 and obj.duration == 5
@@ -158,9 +159,9 @@ def test_schema_evolution_is_generated_without_changing_official_schema(tmp_path
     assert not module.Heating.model_fields["duration"].is_required()
     assert class_slot_constraints("Heating", schema)["ranges"]["temperature"] == "float"
     with pytest.raises(ValidationError):
-        module.Heating()
+        module.Heating(id="heat-1")
     with pytest.raises(ValidationError):
-        module.Heating(temperature=-1)
+        module.Heating(id="heat-1", temperature=-1)
     assert DEFAULT_SCHEMA.read_bytes() == original
 
 

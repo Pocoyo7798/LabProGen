@@ -6,11 +6,13 @@ values are errors. Generated models and LinkML validate the original records.
 
 from dataclasses import dataclass
 from collections import Counter
+import re
 
 from labprogen.core.config import canonical_action_name, canonical_chemical_name
 from labprogen.core.capabilities import can_attach_chemical_blocks
 from .adapter import (
     COMPLEX_ACTION_MARKER,
+    flatten_exported_instance,
     get_linkml_chemical_class,
     get_linkml_step_class,
 )
@@ -243,6 +245,131 @@ def _run_linkml_validate(instance: dict, class_name: str, schema: dict, linkml_v
     return messages
 
 
+_ACTION_REFERENCE_RE = re.compile(r"^(?P<id>[^.\s]+)(?:\.(?P<output>[^.]+))?$")
+
+
+def _validate_action_references(activity: dict, activity_index: int, schema: dict) -> list[ValidationMessage]:
+    """Validate action identities, input edges, outputs, and Repeat intervals.
+
+    LinkML declares the reference values as strings. The cross-record rules
+    documented by the schema therefore need validation at the procedure level.
+    """
+    messages: list[ValidationMessage] = []
+    rows = []
+    ids: dict[str, int] = {}
+
+    for step_index, step in enumerate(activity.get("laboratory_actions", []) or []):
+        action_name = canonical_action_name(step.get("source_action") or step.get("linkml_class") or "")
+        if action_name not in listed_action_classes(schema):
+            continue
+        instance = flatten_exported_instance(step)
+        semantic_id = instance.get("id")
+        rows.append((step_index, action_name, instance))
+        context = {"activity_index": activity_index, "step_index": step_index, "action": action_name}
+        if isinstance(semantic_id, str) and semantic_id:
+            if semantic_id in ids:
+                messages.append(_error("reference.duplicate_id",
+                    f"Action id '{semantic_id}' is used more than once in this procedure.",
+                    first_step_index=ids[semantic_id], **context))
+            else:
+                ids[semantic_id] = step_index
+
+    # Resolve method-specific output enums from the LinkML annotations.
+    classes = schema.get("classes", {})
+    enums = schema.get("enums", {})
+    repeat_intervals: list[tuple[int, int, str]] = []
+
+    for step_index, action_name, instance in rows:
+        context = {"activity_index": activity_index, "step_index": step_index, "action": action_name}
+        current_id = instance.get("id")
+        if isinstance(current_id, str) and re.fullmatch(r"[^.\s]+", current_id) is None:
+            messages.append(_error("reference.invalid_id",
+                f"Action id '{current_id}' cannot contain dots or whitespace.", **context))
+
+        input_value = instance.get("input")
+        source_index = None
+        if input_value is None or (isinstance(input_value, str) and not input_value.strip()):
+            # A procedure is one collection of actions; its graph may contain
+            # multiple disconnected components. An absent input therefore
+            # means this action is a component root, not a second procedure.
+            pass
+        elif not isinstance(input_value, str):
+            messages.append(_error("reference.invalid_input",
+                "Action input must be a string reference to an action output.", **context))
+        else:
+            match = _ACTION_REFERENCE_RE.fullmatch(input_value)
+            if not match:
+                messages.append(_error("reference.invalid_input",
+                    f"Input reference '{input_value}' is not a valid action or named-output reference.", **context))
+            else:
+                source_id = match.group("id")
+                output_name = match.group("output")
+                source_index = ids.get(source_id)
+                if source_index is None:
+                    messages.append(_error("reference.unknown_input_target",
+                        f"Input reference '{input_value}' names no action in this procedure.", **context))
+                elif source_index >= step_index:
+                    messages.append(_error("reference.input_cycle_or_forward_edge",
+                        f"Input '{input_value}' must refer to an earlier action; ordinary input cycles are not allowed.",
+                        target_step_index=source_index, **context))
+                    source_index = None
+                else:
+                    source_row = next((row for row in rows if row[0] == source_index), None)
+                    source_action = source_row[1] if source_row else ""
+                    source_instance = source_row[2] if source_row else {}
+                    if source_action == "Separate":
+                        if output_name is None:
+                            messages.append(_error("reference.separation_output_required",
+                                f"Input from Separate action '{source_id}' must name one of its method outputs.", **context))
+                        else:
+                            method = source_instance.get("method")
+                            method_type = method.get("type") if isinstance(method, dict) else None
+                            method_definition = classes.get(method_type, {}) if isinstance(method_type, str) else {}
+                            annotation = method_definition.get("annotations", {}).get("outputs")
+                            permitted = set((enums.get(annotation, {}).get("permissible_values") or {}).keys())
+                            if output_name not in permitted:
+                                messages.append(_error("reference.invalid_separation_output",
+                                    f"'{output_name}' is not an output of {method_type or 'the selected separation method'}.",
+                                    source_id=source_id, method=method_type,
+                                    permitted_outputs=sorted(permitted), **context))
+                    elif output_name is not None:
+                        messages.append(_error("reference.unexpected_named_output",
+                            f"Action '{source_id}' has no named output '{output_name}'.", source_id=source_id, **context))
+
+        if action_name == "Repeat":
+            restart_at = instance.get("restart_at")
+            if not isinstance(restart_at, str) or not restart_at.strip():
+                pass  # Required-slot validation reports the missing value.
+            else:
+                start_index = ids.get(restart_at)
+                if start_index is None:
+                    messages.append(_error("reference.unknown_restart_target",
+                        f"Repeat.restart_at '{restart_at}' names no action in this procedure.", **context))
+                elif start_index >= step_index:
+                    messages.append(_error("reference.invalid_restart_target",
+                        "Repeat.restart_at must identify an earlier action.", target_step_index=start_index, **context))
+                elif source_index is not None and source_index < start_index:
+                    messages.append(_error("reference.repeat_input_outside_loop",
+                        "Repeat.input must name an output produced inside the loop starting at restart_at.",
+                        input_source_index=source_index, restart_step_index=start_index, **context))
+                elif source_index is not None:
+                    repeat_intervals.append((start_index, step_index, str(current_id or f"step-{step_index}")))
+
+    # The schema permits nested loops, but explicitly disallows partial overlap.
+    for index, (left_start, left_end, left_id) in enumerate(repeat_intervals):
+        for right_start, right_end, right_id in repeat_intervals[index + 1:]:
+            if left_start == right_start and left_end == right_end:
+                messages.append(_error("reference.duplicate_repeat_interval",
+                    f"Repeats '{left_id}' and '{right_id}' define the same loop interval.",
+                    activity_index=activity_index))
+            elif left_start < right_start < left_end < right_end or right_start < left_start < right_end < left_end:
+                messages.append(_error("reference.overlapping_repeat_loops",
+                    f"Repeat loops '{left_id}' and '{right_id}' overlap without being fully nested.",
+                    activity_index=activity_index))
+
+    return messages
+
+
 def validate_exported_activities(
     activities: list[dict], *, schema_name: str = ACTION_DATA_MODEL_SCHEMA
 ) -> list[ValidationMessage]:
@@ -373,6 +500,8 @@ def validate_exported_activities(
             messages.extend(_run_linkml_validate(procedure, "LabProcedure", schema,
                 linkml_validate, {"activity_index": activity_index}))
 
+        messages.extend(_validate_action_references(filtered, activity_index, schema))
+
     return messages
 
 
@@ -392,7 +521,12 @@ def validate_action_shadow(action_name: str, params: dict) -> list[ValidationMes
     schema = load_linkml_schema(ACTION_DATA_MODEL_SCHEMA)
     from .adapter import normalize_action_to_linkml
     from .exporter import _clean_dict
-    instance = _clean_dict({"type": action_name, **normalize_action_to_linkml(action_name, params or {})})
+    draft_params = dict(params or {})
+    # Standalone field validation has no procedure context. Use a temporary
+    # identity only when the draft has not yet acquired its export ID; complete
+    # procedure validation always checks the persisted ID and references.
+    draft_params.setdefault("id", "draft_action")
+    instance = _clean_dict({"type": action_name, **normalize_action_to_linkml(action_name, draft_params)})
     context = {"action": action_name}
     return (_python_instance_checks(instance, action_name, schema, context)
             + _walk_nested_entities(instance, action_name, schema, context))

@@ -97,13 +97,13 @@ def test_new_inline_property_is_generated_and_described(evolved):
 
 def test_new_class_has_typed_fields_relations_defaults_and_cardinality(evolved, monkeypatch):
     schema, module = evolved
-    obj = module.ReviewAction(local_value=0, enabled=True, ratio=1.5, tags=['a'], sample={'type': 'Cell', 'passage_number': 1})
+    obj = module.ReviewAction(id='review-1', local_value=0, enabled=True, ratio=1.5, tags=['a'], sample={'type': 'Cell', 'passage_number': 1})
     assert obj.score == 7 and isinstance(obj.sample, module.Cell)
     assert module.ReviewAction.model_fields['local_value'].is_required()
     with pytest.raises(ValidationError):
-        module.ReviewAction(local_value=0, tags=[])
+        module.ReviewAction(id='review-1', local_value=0, tags=[])
     with pytest.raises(ValidationError):
-        module.ReviewAction(local_value=0, tags=['a', 'b', 'c', 'd'])
+        module.ReviewAction(id='review-1', local_value=0, tags=['a', 'b', 'c', 'd'])
     spec = model.field_contract('tags', 'ReviewAction', schema=schema)
     assert (spec['minimum_cardinality'], spec['maximum_cardinality']) == (1, 3)
     assert 'ReviewAction' in model.concrete_classes('Action', schema=schema)
@@ -126,10 +126,11 @@ def test_enum_addition_and_removal_update_models_and_presentation(evolved):
     schema, module = evolved
     options = model.field_config('add_type', 'Add', schema=schema)['options']
     assert 'Careful' in options and 'Normal' not in options
-    data = {'chemical': [{'type': 'Substance', 'name': 'water'}], 'duration': '1 s', 'open_flame': 'False'}
+    data = {'id': 'add-1', 'chemical': [{'type': 'Substance', 'name': 'water'}], 'open_flame': 'False'}
     assert module.Add(**data, add_type='Careful').add_type == 'Careful'
     with pytest.raises(ValidationError):
         module.Add(**data, add_type='Normal')
+    assert module.Add(**data, add_type='Dropwise', duration='1 min').duration == '1 min'
 
 
 def test_removed_property_is_not_declared_even_with_old_preferences(evolved):
@@ -161,7 +162,7 @@ def test_inheritance_mixins_slot_usage_and_inline_metadata(evolved):
     assert issubclass(module.ReviewAction, module.ReviewMixin)
     assert model.field_contract('score', 'ReviewAction', schema=schema)['ifabsent'] == 'integer(7)'
     assert not model.field_contract('duration', 'ReviewAction', schema=schema)['required']
-    assert model.field_contract('duration', 'Add', schema=schema)['required']
+    assert not model.field_contract('duration', 'Add', schema=schema)['required']
     assert not model.field_contract('name', 'Cell', schema=schema)['required']
     assert 'name' in loader.class_slot_constraints('Cell', schema)['allowed']
 

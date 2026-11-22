@@ -22,7 +22,6 @@ PDF_ACTIONS = {
     "ChangeTemperature",
     "ChangeAgitation",
     "ChangeContainer",
-    "CollectSubProduct",
     "Repeat",
     "ContinuousAddition",
 }
@@ -52,7 +51,6 @@ def _valid_protocol():
                         "block_id": "add1",
                         "action": "Add",
                         "params": {
-                            "duration": "10 s",
                             "add_quantity": "5 g",
                             "add_type": "Normal",
                             "open_flame": "False",
@@ -83,7 +81,7 @@ def _valid_protocol():
                     {
                         "block_id": "repeat1",
                         "action": "Repeat",
-                        "params": {"amount": "2"},
+                        "params": {"amount": 2, "restart_at": "await1"},
                         "chemicals": [],
                     },
                 ],
@@ -103,6 +101,7 @@ def _mixture_item():
 def _minimal_chemical_entity(type_name: str) -> dict:
     nested_substance = {"chemical_type": "Substance", "name": "water"}
     samples = {
+        "UndefinedMolecule": {"chemical_type": "UndefinedMolecule"},
         "Substance": {"chemical_type": "Substance", "name": "water"},
         "Mixture": {
             "chemical_type": "Mixture",
@@ -337,7 +336,7 @@ class TestActionDataModelValidation(unittest.TestCase):
 
     def test_substance_list_picker_offers_all_chemical_entity_types(self):
         selectable = selectable_chemical_entity_types()
-        self.assertEqual(len(selectable), 15)
+        self.assertEqual(len(selectable), 16)
         self.assertIn("Cell", selectable)
         self.assertIn("Copolymer", selectable)
         self.assertNotIn("Dispersion", selectable)
@@ -462,7 +461,6 @@ class TestActionDataModelValidation(unittest.TestCase):
                             "block_id": "add1",
                             "action": "Add",
                             "params": {
-                                "duration": "10 s",
                                 "add_quantity": "5 g",
                                 "add_type": "Normal",
                                 "open_flame": "False",
@@ -490,18 +488,10 @@ class TestActionDataModelValidation(unittest.TestCase):
                             "part_of_complex_action": True,
                             "complex_action_name": "Prep",
                             "params": {
-                                "duration": "10 s",
                                 "add_quantity": "5 g",
                                 "add_type": "Normal",
                                 "open_flame": "False",
                             },
-                            "chemicals": [],
-                        },
-                        {
-                            "block_id": "sp1",
-                            "action": "CollectSubProduct",
-                            "part_of_complex_action": True,
-                            "params": {"substance": ""},
                             "chemicals": [],
                         },
                         {
@@ -525,6 +515,16 @@ class TestActionDataModelValidation(unittest.TestCase):
         self.assertIn("validation.required_field_missing", {m.code for m in errors})
         with self.assertRaises(ValueError):
             convert_protocol_to_linkml(protocol, mode="strict")
+
+    def test_add_duration_conditions_follow_add_type(self):
+        protocol = _valid_protocol()
+        add = protocol["flows"][0]["steps"][0]
+        add["params"]["add_type"] = "Dropwise"
+        assert "jsonschema validation" in _error_codes(validate_linkml_protocol(protocol))
+        add["params"]["duration"] = "2 min"
+        assert not [message for message in validate_linkml_protocol(protocol) if message.level == "error"]
+        add["params"]["add_type"] = "Normal"
+        assert "jsonschema validation" in _error_codes(validate_linkml_protocol(protocol))
 
 
 if __name__ == "__main__":

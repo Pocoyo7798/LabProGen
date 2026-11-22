@@ -20,7 +20,6 @@ def _valid_protocol():
                         "block_id": "step1",
                         "action": "Add",
                         "params": {
-                            "duration": "5 s",
                             "add_quantity": "1 g",
                             "add_type": "Normal",
                             "open_flame": "False",
@@ -68,9 +67,9 @@ class TestLinkMLExportModes(unittest.TestCase):
 
         exported = convert_protocol_to_linkml(self.protocol)
         self.assertEqual(exported["schema_profile"], "action-data-model")
-        self.assertEqual(exported["linkml_schema"]["version"], "1.10.0")
+        self.assertEqual(exported["linkml_schema"]["version"], "3.1.0")
         current = load_linkml_schema()
-        self.assertEqual(current["version"], "1.10.0")
+        self.assertEqual(current["version"], "3.1.0")
         self.assertIn("Cell", current["classes"])
         self.assertIn("Copolymer", current["classes"])
 

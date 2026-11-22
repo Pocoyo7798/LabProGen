@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from labprogen.core.config import (
+    action_display_name,
     UI_FIELD_PREFERENCES,
     canonical_action_name,
     is_chemical_entity_field,
@@ -55,7 +56,7 @@ def step_action_signature(step: dict[str, Any]) -> str:
 def step_display_name(step: dict[str, Any]) -> str:
     if is_complex_action_step(step):
         return str((step.get("params") or {}).get(KEY_COMPLEX_ACTION_NAME, "Complex action"))
-    return str(step.get("action", ""))
+    return action_display_name(str(step.get("action", "")))
 
 
 def _parse_unit_from_value(value: Any, param_key: str) -> str:
@@ -174,6 +175,8 @@ def build_parameter_bindings(steps: list[dict[str, Any]]) -> list[ComplexActionP
             continue
         params = dict(step.get("params") or default_action_params(action))
         for param_key, default_value in params.items():
+            if param_key in {"id", "type", "input", "restart_at"}:
+                continue
             bindings.append(
                 ComplexActionParameter(
                     step_index=step_index,
@@ -187,6 +190,42 @@ def build_parameter_bindings(steps: list[dict[str, Any]]) -> list[ComplexActionP
                 )
             )
     return bindings
+
+
+def validate_complex_step_relationships(steps: list[dict[str, Any]]) -> list[str]:
+    """Validate graph references against the serialized member order."""
+    ids: dict[str, list[int]] = {}
+    for index, step in enumerate(steps):
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        identifier = params.get("id")
+        if not isinstance(identifier, str) or not identifier.strip():
+            return [f"Action {index + 1} is missing its internal ID."]
+        ids.setdefault(identifier, []).append(index)
+
+    errors: list[str] = [
+        f"Internal action ID {identifier!r} is duplicated."
+        for identifier, positions in ids.items()
+        if len(positions) != 1
+    ]
+    for index, step in enumerate(steps):
+        params = step.get("params") if isinstance(step.get("params"), dict) else {}
+        action = canonical_action_name(str(step.get("action", "")))
+        input_ref = params.get("input")
+        if isinstance(input_ref, str) and input_ref.strip():
+            match = re.fullmatch(r"([^\.\s]+)(?:\.([^.]+))?", input_ref)
+            targets = ids.get(match.group(1), []) if match else []
+            if len(targets) != 1 or targets[0] >= index:
+                errors.append(
+                    f"Action {index + 1} ({action_display_name(action)}) must connect to exactly one earlier member action."
+                )
+        restart_ref = params.get("restart_at")
+        if restart_ref:
+            targets = ids.get(str(restart_ref), [])
+            if action != "Repeat" or len(targets) != 1 or targets[0] >= index:
+                errors.append(
+                    f"Repeat action {index + 1} must restart at exactly one earlier member action."
+                )
+    return errors
 
 
 def collect_flow_steps_from_editor(editor) -> list[dict[str, Any]]:
@@ -513,6 +552,12 @@ def build_instance_parameters(
                     host_step_index=outer_index,
                 )
             )
+    editable_by_step: dict[tuple[int | None, int], bool] = {}
+    for binding in result:
+        key = (binding.host_step_index, binding.step_index)
+        editable_by_step[key] = editable_by_step.get(key, False) or binding.editable
+    for binding in result:
+        binding.editable = editable_by_step[(binding.host_step_index, binding.step_index)]
     return result
 
 
@@ -522,6 +567,7 @@ class InstanceDialogSection:
 
     display_index: int
     action_name: str
+    action_id: str | None = None
     host_step_index: int | None = None
     inner_step_index: int | None = None
     top_step_index: int | None = None
@@ -544,6 +590,7 @@ def iter_instance_dialog_sections(
                     InstanceDialogSection(
                         display_index=display_index,
                         action_name=step_display_name(step),
+                        action_id=None,
                         host_step_index=outer_index,
                     )
                 )
@@ -553,7 +600,8 @@ def iter_instance_dialog_sections(
                 sections.append(
                     InstanceDialogSection(
                         display_index=display_index,
-                        action_name=str(inner_step.get("action", "")),
+                        action_name=step_display_name(inner_step),
+                        action_id=canonical_action_name(str(inner_step.get("action", ""))),
                         host_step_index=outer_index,
                         inner_step_index=inner_index,
                     )
@@ -564,7 +612,8 @@ def iter_instance_dialog_sections(
         sections.append(
             InstanceDialogSection(
                 display_index=display_index,
-                action_name=str(step.get("action", "")),
+                action_name=step_display_name(step),
+                action_id=canonical_action_name(str(step.get("action", ""))),
                 top_step_index=outer_index,
             )
         )

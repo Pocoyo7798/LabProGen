@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -82,7 +83,19 @@ def _convert_chemical(chemical: dict) -> dict:
     )
 
 
-def _convert_step(step: dict) -> dict:
+def _step_semantic_id(step: dict, flow_index: int, step_index: int) -> str:
+    params = step.get("params", {})
+    if "id" in params:
+        return params["id"]
+    block_id = step.get("block_id")
+    if block_id is not None:
+        candidate = f"a{block_id}"
+        if re.fullmatch(r"[^.\s]+", candidate):
+            return candidate
+    return f"a{flow_index + 1}_{step_index + 1}"
+
+
+def _convert_step(step: dict, *, semantic_id=None, inferred_input=None) -> dict:
     action_name = canonical_action_name(step.get("action", "") or "")
     params = dict(step.get("params", {}) or {})
     chemicals = copy.deepcopy(step.get("chemicals", []) or [])
@@ -95,8 +108,18 @@ def _convert_step(step: dict) -> dict:
             chemical_params["quantity"] = params.pop("add_quantity")
         elif len(chemicals) > 1:
             raise ValueError("An old action quantity cannot be assigned automatically to multiple chemicals.")
-    if action_name == "CollectSubProduct" and (chemicals or params.get("substance")):
-        raise ValueError("CollectSubProduct now records phase_to_keep; relocate the old substance records before exporting.")
+    # Preserve explicit semantic IDs and relationships. Canvas block IDs are
+    # presentation metadata and must not be mistaken for LinkML slots.
+    if semantic_id is not None:
+        params["id"] = semantic_id
+    # A present null input is an explicit disconnected state used by the graph
+    # editor. Preserve it so export validation can reject the incomplete action
+    # instead of silently rebuilding an edge from list order. Older records
+    # with a missing/blank input retain the legacy sequential inference.
+    explicitly_disconnected = "input" in params and params["input"] is None
+    if _is_blank(params.get("input")) and inferred_input is not None and not explicitly_disconnected:
+        params["input"] = inferred_input
+
     mapped_slots: dict[str, object] = normalize_action_to_linkml(action_name, params)
     mapped_slots["type"] = get_linkml_step_class(action_name) or action_name
 
@@ -215,10 +238,25 @@ def _build_protocol_export(protocol_data: dict) -> tuple[dict, list[dict], int, 
     total_chemicals = 0
     unmapped_fields = 0
 
-    for flow in flows:
+    for flow_index, flow in enumerate(flows):
         converted_steps = []
-        for step in flow.get("steps", []):
-            converted_step = _convert_step(step)
+        steps = flow.get("steps", [])
+        semantic_ids = [_step_semantic_id(step, flow_index, step_index)
+                        for step_index, step in enumerate(steps)]
+        for step_index, step in enumerate(steps):
+            inferred_input = None
+            if step_index:
+                previous = steps[step_index - 1]
+                previous_action = canonical_action_name(previous.get("action", "") or "")
+                # A Separate produces multiple named outputs; choosing one is
+                # semantic input data and cannot be inferred from canvas order.
+                if previous_action != "Separate":
+                    inferred_input = semantic_ids[step_index - 1]
+            converted_step = _convert_step(
+                step,
+                semantic_id=semantic_ids[step_index],
+                inferred_input=inferred_input,
+            )
             converted_steps.append(converted_step)
             total_steps += 1
             total_chemicals += len(step.get("chemicals", []))

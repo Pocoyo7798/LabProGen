@@ -1,5 +1,6 @@
 import json
 import copy
+import re
 from .actions import *
 from .chemicals import *
 from .config import DEFAULT_PROTOCOL_NAME, KEY_SUBSTANCE
@@ -114,7 +115,17 @@ class Protocol:
     @staticmethod
     def _build_action_from_step(step):
         action_type = step.get("action")
-        params = step.get("params", {})
+        params = copy.deepcopy(step.get("params", {}) or {})
+        # Native editor files identify actions by block_id and store references
+        # as a{block_id}[.Output]. Preserve that identity when crossing into
+        # the domain model, whose serializer no longer carries canvas metadata.
+        # LinkML imports already carry their semantic id in params and take
+        # precedence here.
+        block_id = step.get("block_id")
+        if "id" not in params and block_id is not None:
+            candidate = f"a{block_id}"
+            if re.fullmatch(r"[^.\s]+", candidate):
+                params["id"] = candidate
         action = Protocol._build_action(action_type, params)
         action._complex_metadata = {key: copy.deepcopy(step[key]) for key in
             ("part_of_complex_action", "complex_group_id", "complex_action_name", "complex_step_index", "source_block_id") if key in step}

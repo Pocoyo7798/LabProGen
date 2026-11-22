@@ -3,7 +3,7 @@ import copy
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QLineEdit, QPushButton, QToolButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QToolButton
 
 from labprogen.app import STYLESHEET
 from labprogen.core.model import field_config
@@ -13,7 +13,7 @@ from labprogen.ui.block import ChemicalBlock, ElementaryAction
 from labprogen.ui.chemical_list_field import build_chemical_list_field
 from labprogen.ui.editor import MixtureChemicalDialog
 from labprogen.ui.field_widgets import ADD_BUTTON_STYLE, LIST_ICON_BUTTON_STYLE, UnitValueField
-from labprogen.ui.schema_fields import SchemaRecordDialog, SchemaValueField
+from labprogen.ui.schema_fields import RetainedValueField, SchemaRecordDialog, SchemaValueField
 
 
 @pytest.fixture(scope='module')
@@ -85,7 +85,7 @@ def test_unit_control_never_rewrites_untouched_values(app, value):
 
 
 def test_centrifugation_and_filtration_use_confirmed_unit_preferences(app):
-    dialog = SchemaRecordDialog('SeparationMethod', {'type': 'Centrifugation', 'phase_to_keep': 'Liquid', 'speed': '4000 rpm'})
+    dialog = SchemaRecordDialog('SeparationMethod', {'type': 'Centrifugation', 'speed': '4000 rpm'})
     speed = dialog.trackers['speed']
     assert isinstance(speed, UnitValueField)
     assert 'rpm' in [speed.unit_combo.itemText(i) for i in range(speed.unit_combo.count())]
@@ -93,11 +93,26 @@ def test_centrifugation_and_filtration_use_confirmed_unit_preferences(app):
     speed.number_edit.setText('6500')
     dialog._accept_value()
     assert dialog.value['speed'] == '6500 rpm'
-    filtration = SchemaRecordDialog('SeparationMethod', {'type': 'Filtration', 'phase_to_keep': 'Solid', 'filter_pore_size': '0.45 µm'})
+    filtration = SchemaRecordDialog('SeparationMethod', {'type': 'Filtration', 'filter_pore_size': '0.45 µm'})
     assert isinstance(filtration.trackers['filter_pore_size'], UnitValueField)
     filtration._accept_value()
     assert filtration.value['filter_pore_size'] == '0.45 µm'
     dialog.deleteLater(); filtration.deleteLater()
+
+
+def test_removed_phase_to_keep_is_read_only_and_retained_for_review(app, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, 'warning', lambda *args: warnings.append(args[2]))
+    dialog = SchemaRecordDialog('SeparationMethod', {
+        'type': 'Filtration', 'phase_to_keep': 'Solid', 'filter_pore_size': '0.45 µm',
+    })
+    legacy_phase = dialog.trackers['phase_to_keep']
+    assert isinstance(legacy_phase, RetainedValueField)
+    assert legacy_phase.get_value() == 'Solid'
+    dialog._accept_value()
+    assert dialog.value is None and warnings
+    assert legacy_phase.get_value() == 'Solid'
+    dialog.deleteLater()
 
 
 @pytest.mark.parametrize('cls,key,value', [

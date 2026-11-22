@@ -1,4 +1,6 @@
 # --- GLOBAL DEFAULTS ---
+import re
+
 DEFAULT_PROTOCOL_NAME = "laboratory procedure"
 
 # --- FEATURE FLAGS ---
@@ -34,7 +36,10 @@ KEY_ADD_QUANTITY = "add_quantity"
 KEY_OPEN_FLAME = _slot_reference("open_flame")
 
 # Actions - Separate
-KEY_PHASE = _slot_reference("phase_to_keep")
+# Historical slot retained only for lossless import of pre-3.0 protocols. It is
+# deliberately not a current-schema binding and must never be exported as a
+# LinkML field.
+KEY_PHASE = "phase_to_keep"
 KEY_METHOD = _slot_reference("method")
 
 # Actions - Sieve
@@ -163,7 +168,6 @@ UI_FIELD_PREFERENCES = {
     KEY_OPEN_FLAME: {"label": "Open Flame", "type": "dropdown"},
 
     # --- Separate ---
-    KEY_PHASE: {"label": "Phase to Keep", "type": "dropdown"},
     KEY_METHOD: {"label": "Method", "type": "dropdown"},
 
     # --- Sieve ---
@@ -309,11 +313,26 @@ CHEMICAL_ENTITY_FIELD_KEYS = chemical_fields()
 # Deliberate UI labels/order, not an enumeration of all model classes.
 ACTION_BUTTON_LABELS = {
     "Add": "+ Add", "Grind": "🔨 Grind", "Separate": "⚗ Separate",
-    "NoAction": "⏳ No Modification", "ChangeContainer": "🧪 Change Container",
+    "NoAction": "⏳ NoAction", "ChangeContainer": "🧪 Change Container",
     "ChangePressure": "☁ Change Pressure", "ChangeTemperature": "🌡 Change Temperature",
     "ChangeAgitation": "🔄 Change Agitation", "Repeat": "🔁 Repeat",
     "ContinuousAddition": "➕ Continuous Addition",
 }
+
+
+def action_display_name(action_name: str, *, include_icon: bool = False) -> str:
+    """Return one consistent, readable label without changing schema IDs."""
+    canonical = canonical_action_name(action_name)
+    label = ACTION_BUTTON_LABELS.get(canonical)
+    if label:
+        if include_icon:
+            return label
+        return label.split(maxsplit=1)[-1].strip(" +")
+    value = str(canonical or "")
+    value = value.replace("_", " ")
+    value = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", value)
+    value = " ".join(value.split())
+    return value[:1].upper() + value[1:]
 
 
 def is_chemical_entity_field(field_key, class_name=None) -> bool:
@@ -337,7 +356,7 @@ def is_field_required(field_key, params=None, action_name=None):
 ACTION_NAME_ALIASES = {
     "Wait": "NoAction", "NoModification": "NoAction",
     "ChangeAtmosphere": "ChangePressure", "NewRecipient": "ChangeContainer",
-    "ChangeRecipient": "ChangeContainer", "SubProductCreation": "CollectSubProduct",
+    "ChangeRecipient": "ChangeContainer",
     "Sieve": "Separate",
 }
 CHEMICAL_NAME_ALIASES = {
@@ -365,10 +384,12 @@ def migrate_action_params(action_name, params=None):
         if not method and any(k in data for k in (KEY_SIZE_RANGE, KEY_MIN_SIZE, KEY_MAX_SIZE)):
             method = {"type": "Sieving"}
         if isinstance(method, str) and method.strip():
-            method = {"type": "Sieving" if method == "Sieve" else method}
+            method = {"type": {"Sieve": "Sieving", "Evaporation": "Evacuation"}.get(method, method)}
         if isinstance(method, dict):
             method = dict(method)
-            for key in (KEY_PHASE, KEY_SIZE_RANGE, "filter_pore_size", KEY_SPEED):
+            if method.get("type") in {"Sieve", "Evaporation"}:
+                method["type"] = {"Sieve": "Sieving", "Evaporation": "Evacuation"}[method["type"]]
+            for key in (KEY_SIZE_RANGE, "filter_pore_size", KEY_SPEED):
                 if key in data:
                     method.setdefault(key, data.pop(key))
             sizes = [str(data.pop(k)) for k in (KEY_MIN_SIZE, KEY_MAX_SIZE) if data.get(k)]
@@ -407,7 +428,7 @@ def validate_schema_references(schema=None):
     errors.extend(f"Obsolete presentation field: {name}" for name in sorted(set(UI_FIELD_PREFERENCES) - slots))
     targets = set(ACTION_NAME_ALIASES.values()) | set(CHEMICAL_NAME_ALIASES.values()) | set(ACTION_BUTTON_LABELS)
     # Model families required by application behaviors.
-    targets.update({"Action", "OneOffAction", "PersistentAction", "ChemicalEntity", "MixtureConstituent", "CollectSubProduct"})
+    targets.update({"Action", "OneOffAction", "PersistentAction", "ChemicalEntity", "MixtureConstituent"})
     errors.extend(f"Obsolete class reference: {name}" for name in sorted(targets - classes))
     for key, preferences in UI_FIELD_PREFERENCES.items():
         for cls in preferences.get('labels_by_action', {}):

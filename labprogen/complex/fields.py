@@ -32,7 +32,7 @@ _LOCKED_WIDGET_STYLE = (
 
 
 def value_to_text(value: Any) -> str:
-    if isinstance(value, list):
+    if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False)
     if value is None:
         return ""

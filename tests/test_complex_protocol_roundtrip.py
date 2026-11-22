@@ -31,15 +31,23 @@ def registry(monkeypatch):
 def make_group(registry, repeated=False):
     steps = [{'action': 'Grind', 'params': {'duration': '5 min'}},
              {'action': 'Grind', 'params': {'duration': '2 min'}} if repeated else
-             {'action': 'Separate', 'params': {'method': {'type': 'Centrifugation', 'phase_to_keep': 'Liquid', 'speed': '4000 rpm'}}},
-             {'action': 'Repeat', 'params': {'amount': '2'}}]
+             {'action': 'Separate', 'params': {'method': {'type': 'Centrifugation', 'speed': '4000 rpm'}}},
+             {'action': 'Repeat', 'params': {'amount': 2}}]
     parameters = build_parameter_bindings(steps)
-    parameters[0].display_name = 'Grinding time – preparação'
+    parameters[0].display_name = 'Grinding time - preparação'
     parameters[0].editable = False
     definition = ComplexActionDefinition('Grind, separate and repeat', steps, parameters)
     registry.register(definition)
     editor = Editor()
     group = materialize_complex_action(editor, definition.name, copy_instance_parameters(definition))
+    repeat = group.member_blocks[-1]
+    semantic_id = lambda block: f'a{editor.blocks.index(block)}'
+    repeat.params['restart_at'] = semantic_id(group.member_blocks[0])
+    repeat.params['input'] = (
+        semantic_id(group.member_blocks[1])
+        if repeated
+        else f'{semantic_id(group.member_blocks[1])}.Liquid'
+    )
     group.member_blocks[0].is_first = True
     return editor, group
 
@@ -49,10 +57,10 @@ def assert_group(editor, repeated):
     assert len(editor.complex_action_groups) == 1
     group = next(iter(editor.complex_action_groups.values()))
     assert [b.action for b in group.member_blocks] == ['Grind', 'Grind' if repeated else 'Separate', 'Repeat']
-    assert group.parameters[0].display_name == 'Grinding time – preparação'
+    assert group.parameters[0].display_name == 'Grinding time - preparação'
     assert not group.parameters[0].editable
     assert group.definition_name == 'Grind, separate and repeat'
-    assert group.member_blocks[-1].params['amount'] == '2'
+    assert group.member_blocks[-1].params['amount'] == 2
     assert group.member_blocks[0].is_first
     for collapsed in [True, False, True, False]:
         editor._toggle_complex_visibility(collapsed)
@@ -91,11 +99,11 @@ def test_save_import_edit_save_preserves_group_and_bindings(app, registry, kind,
     def edit(definition, **kwargs):
         assert definition.name == group.definition_name
         values = copy.deepcopy(kwargs['initial_parameters'])
-        next(p for p in values if p.step_index == 2 and p.param_key == 'amount').value = '3'
+        next(p for p in values if p.step_index == 2 and p.param_key == 'amount').value = 3
         return values
     monkeypatch.setattr('labprogen.complex.ui.prompt_complex_action_use', edit)
     next(iter(again.complex_action_groups.values())).surrogate_block.open_editor()
-    assert next(iter(again.complex_action_groups.values())).member_blocks[2].params['amount'] == '3'
+    assert next(iter(again.complex_action_groups.values())).member_blocks[2].params['amount'] == 3
     assert next_group_id(again) not in again.complex_action_groups
     for editor in [original, restored, again]: editor.container.close()
 
@@ -223,12 +231,15 @@ def test_nested_template_bindings_survive_as_materialized_instance_properties(ap
 
 
 def test_split_add_members_and_two_explicit_groups_roundtrip(app, registry):
-    steps = [{'action': 'Add', 'params': {'duration': '1 s', 'add_type': 'Normal', 'open_flame': 'False'}},
-             {'action': 'Repeat', 'params': {'amount': '2'}}]
+    steps = [{'action': 'Add', 'params': {'add_type': 'Normal', 'open_flame': 'False'}},
+             {'action': 'Repeat', 'params': {'amount': 2}}]
     definition = ComplexActionDefinition('Add twice', steps, build_parameter_bindings(steps)); registry.register(definition)
     original = Editor()
     first = materialize_complex_action(original, definition.name, copy_instance_parameters(definition))
     second = materialize_complex_action(original, definition.name, copy_instance_parameters(definition))
+    semantic_id = lambda block: f'a{original.blocks.index(block)}'
+    first.member_blocks[-1].params['restart_at'] = semantic_id(first.member_blocks[0])
+    second.member_blocks[-1].params['restart_at'] = semantic_id(second.member_blocks[0])
     original._reconstruct_chemicals(first.member_blocks[0], [
         {'chemical': 'Substance', 'params': {'name': 'water'}}, {'chemical': 'Molecule', 'params': {'name': 'ethanol', 'smile': 'CCO', 'formula': 'C2H6O'}}])
     original._reconstruct_chemicals(second.member_blocks[0], [{'chemical': 'Substance', 'params': {'name': 'salt'}}])
@@ -255,7 +266,7 @@ def test_dictionary_is_not_a_protocol_and_does_not_clear_the_open_scene(app, reg
     original, _ = make_group(registry)
     before = list(original.blocks)
     dictionary = registry.get('Grind, separate and repeat').to_dict()
-    with pytest.raises(ValueError, match='complex-action dictionary'):
+    with pytest.raises(ValueError, match='Import Complex Action'):
         original.load_protocol_data(dictionary)
     assert original.blocks == before and len(original.complex_action_groups) == 1
     original.container.close()

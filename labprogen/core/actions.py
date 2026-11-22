@@ -2,6 +2,7 @@
 
 from .model import concrete_classes, default_params
 from labprogen.linkml.models import model_class, to_model
+from uuid import uuid4
 
 
 class Action:
@@ -15,6 +16,10 @@ class Action:
                 raise ValueError(f"Conflicting type arguments for {class_name}.")
             kwargs[legacy_type_slot] = old_type
         self.params = {**default_params(class_name), **kwargs}
+        # Action IDs are semantic LinkML identifiers, distinct from canvas IDs.
+        # Persist them in params so domain serialization and round trips retain
+        # the same identity.
+        self.params.setdefault("id", f"a{uuid4().hex[:12]}")
         self.chemicals = []
         self.subproducts = []
 

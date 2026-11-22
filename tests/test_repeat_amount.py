@@ -3,8 +3,9 @@ import pytest
 from labprogen.ui.block import validate_repeat_amount
 
 
-def test_repeat_amount_accepts_one():
-    assert validate_repeat_amount("1") == 1
+def test_repeat_amount_rejects_one_below_the_schema_minimum():
+    with pytest.raises(ValueError):
+        validate_repeat_amount("1")
 
 
 def test_repeat_amount_accepts_large_integer():

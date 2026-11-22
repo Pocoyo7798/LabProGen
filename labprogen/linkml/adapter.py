@@ -689,10 +689,17 @@ def _convert_linkml_step_slots(slots: dict[str, Any]) -> dict[str, Any]:
 
 
 def _convert_linkml_step(step: dict[str, Any]) -> dict[str, Any]:
+    action = _linkml_step_name_to_action(step)
+    params = _convert_linkml_step_slots(step.get("slots", {}))
+    # LinkML's optional input slot represents the graph edges explicitly.
+    # Missing input means a disconnected component root; do not later infer a
+    # sequential edge from the record's position in the action list.
+    if get_linkml_step_class(action):
+        params.setdefault("input", None)
     step_payload: dict[str, Any] = {
         "block_id": step.get("block_id"),
-        "action": _linkml_step_name_to_action(step),
-        "params": _convert_linkml_step_slots(step.get("slots", {})),
+        "action": action,
+        "params": params,
     }
 
     for key in ("part_of_complex_action", "complex_group_id", "complex_action_name", "complex_step_index", "source_block_id"):
@@ -1049,9 +1056,12 @@ def convert_slots_to_linkml_objects(slots: dict[str, Any]) -> dict[str, Any]:
 
 
 def action_to_linkml_dict(action_name: str, params: dict[str, Any], chemicals: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    action_name = canonical_action_name(action_name)
     payload = {
         "source_action": action_name,
-        "linkml_class": get_linkml_step_class(action_name),
+        # Keep removed/unknown legacy names visible in the typed envelope so
+        # strict validation can reject them without erasing their identity.
+        "linkml_class": get_linkml_step_class(action_name) or action_name,
         "slots": normalize_action_to_linkml(action_name, params or {}),
     }
     slots = payload.get("slots") or {}

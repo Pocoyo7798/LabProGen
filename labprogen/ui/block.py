@@ -99,7 +99,7 @@ def embedded_chemical_filled(chem) -> bool:
 
 
 def validate_repeat_amount(text: str) -> int:
-    """Repeat count: integer only, at least 1."""
+    """Repeat count: integer only, at least 2 per the LinkML schema."""
     cleaned = str(text).strip()
     if not cleaned:
         raise ValueError("empty")
@@ -108,7 +108,7 @@ def validate_repeat_amount(text: str) -> int:
     if not cleaned.isdigit():
         raise ValueError("not_integer")
     amount = int(cleaned)
-    if amount < 1:
+    if amount < 2:
         raise ValueError("too_small")
     return amount
 
@@ -833,16 +833,7 @@ class Block(QGraphicsRectItem):
                 toggle.triggered.connect(self.toggle_orientation)
             menu.addSeparator()
 
-        # 2. specific option for separate block
-        if self.action == "Separate":
-            # check if the helper exists in editor
-            sub_opt = menu.addAction("➕ Add Subproduct Branch")
-            # disable if a subproduct is already attached
-            sub_opt.setEnabled(self.subproduct_below is None)
-            sub_opt.triggered.connect(lambda: self.editor.add_subproduct_branch(self))
-            menu.addSeparator()
-
-        # 3. first logic (not for chemicals, subproducts, or complex members)
+        # 2. first logic (not for chemicals, imported legacy subproducts, or complex members)
         if (
             not isinstance(self, ChemicalBlock)
             and self.action != "CollectSubProduct"
@@ -1014,6 +1005,30 @@ class Block(QGraphicsRectItem):
             from .schema_fields import SchemaValueField
             widget = SchemaValueField(config, value, getattr(self, "_active_edit_dialog", None))
             return widget, widget
+
+        if key == "restart_at":
+            combo = QComboBox()
+            combo.addItem("Select...", "")
+            candidates = getattr(self.editor, "blocks", []) if self.editor else []
+            for candidate in candidates:
+                if candidate is self or isinstance(candidate, ChemicalBlock):
+                    continue
+                candidate_id = getattr(candidate, "params", {}).get("id")
+                if not candidate_id:
+                    # generate_protocol_output assigns block IDs from the
+                    # current editor order, which may differ from imported
+                    # historical canvas IDs after blocks were removed.
+                    candidate_id = f"a{self.editor.blocks.index(candidate)}"
+                if candidate_id:
+                    combo.addItem(f"{candidate_id} — {getattr(candidate, 'action', 'Action')}", str(candidate_id))
+            current = str(value or "")
+            index = combo.findData(current)
+            if current and index < 0:
+                # Preserve unresolved imported references for manual correction.
+                combo.addItem(f"{current} — unresolved", current)
+                index = combo.count() - 1
+            combo.setCurrentIndex(index if index >= 0 else 0)
+            return combo, combo
 
         if f_type == "unit":
             field = UnitValueField(config, value)
@@ -1207,6 +1222,9 @@ class Block(QGraphicsRectItem):
 
         hidden_chemical_keys = [KEY_PREPARATION_PROCEDURE, KEY_ENTITY_ID, KEY_PRODUCER, KEY_ENTITY_PURITY, KEY_CAS_NUMBER]
         hidden_action_keys = set()
+        # Canvas order supplies the default linear input until the graph editor
+        # provides explicit connections and an input selector.
+        hidden_action_keys.add("input")
         # Add uses canvas editing; other actions hide an empty inline field
         # once a canvas attachment supplies its value.
         chemical_slot = get_action_capabilities(self.action).chemical_slot
@@ -1328,47 +1346,11 @@ class Block(QGraphicsRectItem):
                 optional_keys.remove(KEY_NAME)  # Will be added below
             _add_field(form_layout, KEY_NAME)
 
-        advanced_container = None
-        advanced_toggle = None
-        if optional_keys:
-            advanced_toggle = QToolButton()
-            advanced_toggle.setText("Advanced parameters")
-            advanced_toggle.setCheckable(True)
-            advanced_toggle.setChecked(False)
-            advanced_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-            advanced_toggle.setArrowType(Qt.ArrowType.RightArrow)
-            advanced_toggle.setStyleSheet(
-                "QToolButton {"
-                "  background-color: #f8fafc;"
-                "  color: #334155;"
-                "  border-radius: 8px;"
-                "  padding: 6px 12px;"
-                "  font-weight: 600;"
-                "  border: 1px solid #e2e8f0;"
-                "}"
-                "QToolButton:hover { background-color: #f1f5f9; }"
-                "QToolButton:pressed { background-color: #e2e8f0; }"
-            )
-
-            advanced_container = QWidget()
-            advanced_layout = QFormLayout(advanced_container)
-            advanced_layout.setSpacing(12)
-            advanced_container.setVisible(False)
-
-            def _toggle_advanced(checked: bool) -> None:
-                advanced_container.setVisible(checked)
-                advanced_toggle.setArrowType(
-                    Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow
-                )
-                dialog.resize(600, 650)
-
-            advanced_toggle.toggled.connect(_toggle_advanced)
-
-            form_layout.addRow(advanced_toggle)
-            form_layout.addRow(advanced_container)
-
-            for key in optional_keys:
-                _add_field(advanced_layout, key)
+        # Action-specific optional parameters (temperature, duration, etc.)
+        # are part of configuring the action and stay visible. The schema form
+        # for ChemicalEntity owns its separate, entity-specific advanced group.
+        for key in optional_keys:
+            _add_field(form_layout, key)
 
         def _update_conditional_fields() -> None:
             current_type = entity_type_widget.currentText() if entity_type_widget else entity_type_value
@@ -1437,10 +1419,7 @@ class Block(QGraphicsRectItem):
         if pubchem_autocomplete is not None and pubchem_navigator is not None:
 
             def _on_pubchem_fields_applied(mapped: dict) -> None:
-                if not advanced_toggle or not optional_keys:
-                    return
                 if any(key in mapped for key in optional_keys):
-                    advanced_toggle.setChecked(True)
                     QTimer.singleShot(0, dialog.adjustSize)
 
             pubchem_search = PubChemChemicalSearchController(
@@ -1473,7 +1452,8 @@ class Block(QGraphicsRectItem):
                     value = edit_field._unit_value_field.get_value()
                 elif isinstance(tracker, QComboBox):
                     # For standalone Dropdown fields
-                    value = tracker.currentText().strip()
+                    value = (tracker.currentData() if k == "restart_at"
+                             else tracker.currentText()).strip()
                     # Convert placeholder "Select..." back to empty string
                     if value == "Select...":
                         value = ""
@@ -1493,16 +1473,16 @@ class Block(QGraphicsRectItem):
                     new_params[k] = value
                     continue
 
-                from labprogen.core.model import field_config
-                amount_config = field_config(str(k).lower(), self.action)
-                if k == KEY_AMOUNT and value and amount_config.get("integer"):
+                from labprogen.core.model import field_config, field_contract
+                if (k == KEY_AMOUNT and value
+                        and field_contract(k, self.action).get("range") == "integer"):
                     try:
                         value = str(validate_repeat_amount(value))
                     except ValueError:
                         QMessageBox.warning(
                             dialog,
                             "Invalid Value",
-                            "'Amount' must be a whole number greater than or equal to 1 (no decimals).",
+                            "Repeat amount must be a whole number greater than or equal to 2.",
                         )
                         tracker.setFocus()
                         return
@@ -1543,7 +1523,6 @@ class Block(QGraphicsRectItem):
                         tracker.setFocus()
                     return
 
-                from labprogen.core.model import field_contract
                 if value != "" and field_contract(k, self.action).get("range") == "integer":
                     try:
                         value = int(value)
@@ -1573,6 +1552,29 @@ class Block(QGraphicsRectItem):
                             f"'{req_label}' is required. Use '+ Add' to select a chemical.",
                         )
                         return
+
+            def _blank_param(value):
+                return value is None or value == "" or value == [] or value == {}
+
+            if self.action == "Add":
+                add_type = new_params.get(KEY_ADD_TYPE)
+                duration = new_params.get(KEY_DURATION)
+                if add_type in {"Dropwise", "Diffusion"} and _blank_param(duration):
+                    QMessageBox.warning(dialog, "Missing Required Field",
+                        f"Duration is required for a {add_type.lower()} addition.")
+                    return
+                if add_type == "Normal" and not _blank_param(duration):
+                    QMessageBox.warning(dialog, "Invalid Field",
+                        "A normal addition happens at once and must not have a duration.")
+                    return
+            if self.action == "NoAction" and _blank_param(new_params.get(KEY_DURATION)) and _blank_param(new_params.get("until")):
+                QMessageBox.warning(dialog, "Missing Required Field",
+                    "Provide either a duration or an observable condition.")
+                return
+            if self.action == "Repeat" and _blank_param(new_params.get(KEY_AMOUNT)) and _blank_param(new_params.get("until")):
+                QMessageBox.warning(dialog, "Missing Required Field",
+                    "Provide either a repeat amount or an observable condition.")
+                return
 
             if is_fixed_mixture:
                 new_params.setdefault(KEY_CHEMICAL_LIST, [])

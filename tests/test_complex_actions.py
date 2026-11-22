@@ -958,13 +958,11 @@ def test_complex_action_skips_chemical_entity_requirements():
         {
             "action": "Add",
             "params": {
-                "duration": "1 s",
-                "add_quantity": "1 g",
                 "add_type": "Normal",
-                "open_flame": "False",
+                "open_flame": False,
             },
         },
-        {"action": "CollectSubProduct", "params": {"substance": ""}},
+        {"action": "Grind", "params": {"duration": "1 min"}},
         {
             "action": "ContinuousAddition",
             "params": {
@@ -1031,7 +1029,7 @@ def test_iter_instance_dialog_sections_expands_nested_complex():
     sections = iter_instance_dialog_sections(outer)
     assert [section.action_name for section in sections] == [
         "Add",
-        "ChangeTemperature",
+        "Change Temperature",
         "Repeat",
         "NoAction",
     ]

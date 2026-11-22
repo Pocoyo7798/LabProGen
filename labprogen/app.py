@@ -169,6 +169,91 @@ QMenu::separator {
     background: #e0e4eb;
     margin: 4px 8px;
 }
+
+/* Keep schema-driven dialog fields readable and consistent across widgets. */
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit {
+    background-color: #ffffff;
+    color: #243247;
+    border: 1px solid #b8c2d1;
+    border-radius: 5px;
+    padding: 7px 10px;
+    min-height: 22px;
+    selection-background-color: #6b4cff;
+    selection-color: #ffffff;
+}
+
+QPlainTextEdit, QTextEdit {
+    background-color: #ffffff;
+    color: #243247;
+    border: 1px solid #b8c2d1;
+    border-radius: 5px;
+    padding: 8px;
+    selection-background-color: #6b4cff;
+    selection-color: #ffffff;
+}
+
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QDateEdit:focus, QTimeEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
+    border: 2px solid #6b4cff;
+}
+
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled,
+QDoubleSpinBox:disabled, QPlainTextEdit:disabled, QTextEdit:disabled {
+    background-color: #eef1f5;
+    color: #687589;
+    border-color: #d5dbe4;
+}
+
+QLineEdit[readOnly="true"] {
+    background-color: #f1f3f7;
+    color: #526074;
+    border: 1px solid #c7cfdb;
+}
+
+QCheckBox {
+    color: #243247;
+    spacing: 8px;
+}
+
+QCheckBox::indicator {
+    width: 17px;
+    height: 17px;
+    border: 1px solid #8794a7;
+    border-radius: 4px;
+    background: #ffffff;
+}
+
+QCheckBox::indicator:hover { border-color: #6b4cff; }
+QCheckBox::indicator:checked {
+    image: url(":/icons/checkmark.svg");
+    background-color: #ffffff;
+    border-color: #5538e8;
+}
+
+QCheckBox:disabled { color: #788497; }
+QCheckBox::indicator:disabled { background: #eef1f5; border-color: #d5dbe4; }
+
+QToolButton#advanced_options_toggle {
+    background-color: #e8e4ff;
+    color: #382394;
+    border: 1px solid #b9aaff;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-weight: 600;
+    text-align: left;
+}
+
+QToolButton#advanced_options_toggle:hover { background-color: #d8ceff; }
+QToolButton#advanced_options_toggle:checked {
+    background-color: #d0c4ff;
+    color: #2b1a7a;
+    border-color: #8b72ee;
+}
+
+QDialogButtonBox QPushButton {
+    min-width: 84px;
+    padding: 7px 14px;
+}
 """
 
 def main() -> int:
@@ -177,6 +262,6 @@ def main() -> int:
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
     load_complex_actions_config(get_complex_action_registry())
-    editor = Editor()
+    editor = Editor(primary_graph_mode=True)
     editor.container.show()
     return app.exec()

@@ -2,6 +2,125 @@
   "version": 1,
   "complex_actions": [
     {
+      "complex_action_name": "123",
+      "version": 1,
+      "steps": [
+        {
+          "action": "Grind",
+          "params": {
+            "until": {
+              "type": "UntilDissolved"
+            },
+            "id": "a1",
+            "input": null
+          }
+        },
+        {
+          "action": "Repeat",
+          "params": {
+            "until": {
+              "type": "UntilPH",
+              "comparison": "Less than",
+              "ph_value": 12.0
+            },
+            "id": "a2",
+            "input": "a1",
+            "restart_at": "a1"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "step_index": 0,
+          "action": "Grind",
+          "param_key": "until",
+          "display_name": "Until",
+          "editable": true,
+          "unit": "",
+          "default_value": {
+            "type": "UntilDissolved"
+          },
+          "value": {
+            "type": "UntilDissolved"
+          }
+        },
+        {
+          "step_index": 1,
+          "action": "Repeat",
+          "param_key": "until",
+          "display_name": "Until",
+          "editable": true,
+          "unit": "",
+          "default_value": {
+            "type": "UntilPH",
+            "comparison": "Less than",
+            "ph_value": 12.0
+          },
+          "value": {
+            "type": "UntilPH",
+            "comparison": "Less than",
+            "ph_value": 12.0
+          }
+        }
+      ]
+    },
+    {
+      "complex_action_name": "1233",
+      "version": 1,
+      "steps": [
+        {
+          "action": "NoAction",
+          "params": {
+            "until": {
+              "type": "UntilDissolved"
+            },
+            "id": "a1",
+            "input": null
+          }
+        },
+        {
+          "action": "Grind",
+          "params": {
+            "until": {
+              "type": "UntilDissolved"
+            },
+            "id": "a2",
+            "input": "a1"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "step_index": 0,
+          "action": "NoAction",
+          "param_key": "until",
+          "display_name": "Until",
+          "editable": true,
+          "unit": "",
+          "default_value": {
+            "type": "UntilDissolved"
+          },
+          "value": {
+            "type": "UntilDissolved"
+          }
+        },
+        {
+          "step_index": 1,
+          "action": "Grind",
+          "param_key": "until",
+          "display_name": "Until",
+          "editable": true,
+          "unit": "",
+          "default_value": {
+            "type": "UntilDissolved"
+          },
+          "value": {
+            "type": "UntilDissolved"
+          }
+        }
+      ]
+    },
+    {
       "complex_action_name": "complex",
       "version": 1,
       "steps": [
@@ -71,6 +190,280 @@
           "unit": "s",
           "default_value": "",
           "value": "12 s"
+        }
+      ]
+    },
+    {
+      "complex_action_name": "ggg",
+      "version": 1,
+      "steps": [
+        {
+          "action": "Grind",
+          "params": {
+            "duration": ""
+          }
+        },
+        {
+          "action": "Separate",
+          "params": {
+            "duration": "",
+            "method": {}
+          }
+        },
+        {
+          "action": "Repeat",
+          "params": {
+            "amount": ""
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "step_index": 0,
+          "action": "Grind",
+          "param_key": "duration",
+          "display_name": "Duration",
+          "editable": true,
+          "unit": "s",
+          "default_value": "",
+          "value": "12 s"
+        },
+        {
+          "step_index": 1,
+          "action": "Separate",
+          "param_key": "duration",
+          "display_name": "Duration",
+          "editable": false,
+          "unit": "s",
+          "default_value": "",
+          "value": "12 s"
+        },
+        {
+          "step_index": 1,
+          "action": "Separate",
+          "param_key": "method",
+          "display_name": "Method",
+          "editable": true,
+          "unit": "",
+          "default_value": {},
+          "value": {
+            "type": "Filtration",
+            "phase_to_keep": "Solid",
+            "filter_pore_size": "12"
+          }
+        },
+        {
+          "step_index": 2,
+          "action": "Repeat",
+          "param_key": "amount",
+          "display_name": "Amount",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": "12"
+        }
+      ]
+    },
+    {
+      "complex_action_name": "sdf",
+      "version": 1,
+      "steps": [
+        {
+          "action": "ChangeAgitation",
+          "params": {
+            "agitation_type": "Manual",
+            "id": "a1",
+            "input": null
+          }
+        },
+        {
+          "action": "Grind",
+          "params": {
+            "id": "a2",
+            "input": "a1"
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "step_index": 0,
+          "action": "ChangeAgitation",
+          "param_key": "agitation_type",
+          "display_name": "Type",
+          "editable": true,
+          "unit": "",
+          "default_value": "Manual",
+          "value": "Manual"
+        }
+      ]
+    },
+    {
+      "complex_action_name": "teste1",
+      "version": 1,
+      "steps": [
+        {
+          "action": "Separate",
+          "params": {
+            "input": "",
+            "until": {},
+            "duration": "",
+            "method": {}
+          }
+        },
+        {
+          "action": "ChangePressure",
+          "params": {
+            "input": "",
+            "pressure": ""
+          }
+        },
+        {
+          "action": "ContinuousAddition",
+          "params": {
+            "input": "",
+            "chemical": [],
+            "amount": "",
+            "continuous_add_type": "",
+            "flow_rate": "",
+            "entry_point": ""
+          }
+        }
+      ],
+      "parameters": [
+        {
+          "step_index": 0,
+          "action": "Separate",
+          "param_key": "input",
+          "display_name": "Input",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": ""
+        },
+        {
+          "step_index": 0,
+          "action": "Separate",
+          "param_key": "until",
+          "display_name": "Until",
+          "editable": true,
+          "unit": "",
+          "default_value": {},
+          "value": {
+            "type": "UntilDissolved"
+          }
+        },
+        {
+          "step_index": 0,
+          "action": "Separate",
+          "param_key": "duration",
+          "display_name": "Duration",
+          "editable": true,
+          "unit": "s",
+          "default_value": "",
+          "value": ""
+        },
+        {
+          "step_index": 0,
+          "action": "Separate",
+          "param_key": "method",
+          "display_name": "Method",
+          "editable": true,
+          "unit": "",
+          "default_value": {},
+          "value": {
+            "type": "Filtration"
+          }
+        },
+        {
+          "step_index": 1,
+          "action": "ChangePressure",
+          "param_key": "input",
+          "display_name": "Input",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": "logica"
+        },
+        {
+          "step_index": 1,
+          "action": "ChangePressure",
+          "param_key": "pressure",
+          "display_name": "Pressure",
+          "editable": true,
+          "unit": "bar",
+          "default_value": "",
+          "value": "12 bar"
+        },
+        {
+          "step_index": 2,
+          "action": "ContinuousAddition",
+          "param_key": "input",
+          "display_name": "Input",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": ""
+        },
+        {
+          "step_index": 2,
+          "action": "ContinuousAddition",
+          "param_key": "chemical",
+          "display_name": "Chemical",
+          "editable": true,
+          "unit": "",
+          "default_value": [],
+          "value": [
+            {
+              "chemical_type": null,
+              "preparation_procedure": "",
+              "quantity": "",
+              "entity_id": "12",
+              "entity_producer": "12",
+              "entity_purity": "12",
+              "cas_number": "12",
+              "name": "as"
+            }
+          ]
+        },
+        {
+          "step_index": 2,
+          "action": "ContinuousAddition",
+          "param_key": "amount",
+          "display_name": "Amount",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": ""
+        },
+        {
+          "step_index": 2,
+          "action": "ContinuousAddition",
+          "param_key": "continuous_add_type",
+          "display_name": "Type",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": "Continuous"
+        },
+        {
+          "step_index": 2,
+          "action": "ContinuousAddition",
+          "param_key": "flow_rate",
+          "display_name": "Flow Rate",
+          "editable": true,
+          "unit": "mL/min",
+          "default_value": "",
+          "value": "12 mL/min"
+        },
+        {
+          "step_index": 2,
+          "action": "ContinuousAddition",
+          "param_key": "entry_point",
+          "display_name": "Entry point",
+          "editable": true,
+          "unit": "",
+          "default_value": "",
+          "value": "Bottom"
         }
       ]
     }

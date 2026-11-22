@@ -168,7 +168,7 @@ def add_block(editor, cls, name, params=None):
 
 @pytest.mark.parametrize('name', ['Add', 'ContinuousAddition'])
 def test_canvas_attach_detach_edit_save_import(app, name, monkeypatch):
-    params = {'duration': '1 s', 'add_type': 'Normal', 'open_flame': 'False'} if name == 'Add' else {
+    params = {'add_type': 'Normal', 'open_flame': False} if name == 'Add' else {
         'chemical': [], 'flow_rate': '1 mL/min', 'continuous_add_type': 'Continuous'}
     editor = Editor(); action = editor._create_block_by_name(name, params); action.is_first = True
     chemical = add_block(editor, ChemicalBlock, 'Substance', {'name': 'water'})
@@ -268,10 +268,10 @@ def test_complex_members_use_the_same_permission_and_roundtrip(app, monkeypatch)
     from labprogen.complex.protocol import materialize_complex_action
     registry = actions.ComplexActionRegistry(); monkeypatch.setattr(actions, '_GLOBAL_REGISTRY', registry)
     steps = [
-        {'action': 'Add', 'params': {'duration': '1 s', 'add_type': 'Normal', 'open_flame': 'False'}},
+        {'action': 'Add', 'params': {'add_type': 'Normal', 'open_flame': False}},
         {'action': 'ContinuousAddition', 'params': {'chemical': [], 'flow_rate': '1 mL/min', 'continuous_add_type': 'Continuous'}},
         {'action': 'Grind', 'params': {'duration': '1 min'}},
-        {'action': 'Repeat', 'params': {'amount': '2'}},
+        {'action': 'Repeat', 'params': {'amount': 2, 'restart_at': 'a0'}},
     ]
     definition = actions.ComplexActionDefinition('Chemical capabilities', steps, actions.build_parameter_bindings(steps))
     registry.register(definition)
