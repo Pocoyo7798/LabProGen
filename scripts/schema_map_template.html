@@ -445,13 +445,16 @@ function renderActionList(filter){
 }
 function renderAction(a){
   return `<button class="back" data-open="actions">← All actions</button><div class="sheet">
-   <div class="sheet-top"><div class="title-row"><h2 style="font-family:var(--f-body)">${esc(a.name)}</h2><span class="tag">assembled action</span></div>
+   <div class="sheet-top"><div class="title-row"><h2 style="font-family:var(--f-body)">${esc(a.name)}</h2><span class="tag">${a.kind==='definition'?'assembled action definition':'assembled action'}</span></div>
    <div class="crumbs"><a class="golink" href="${fileUrl(a.file)}" target="_blank" rel="noopener">${esc(a.file)}</a></div></div>
+   ${a.description?`<p class="desc">${esc(a.description)}</p>`:''}
    ${a.error?`<p class="desc">${esc(a.error)}</p>`:`
    <h3>Steps · ${a.steps.length}</h3>
    <div class="table-wrap"><table><thead><tr><th>#</th><th>Action</th><th>Parameters</th></tr></thead><tbody>
      ${a.steps.map((s,i)=>`<tr><td class="slot">${i+1}</td><td>${classRef(s[0])}</td><td>${esc(s[1])}</td></tr>`).join('')}</tbody></table></div>
-   ${a.parameters.length?`<h3>Parameters</h3><div class="table-wrap"><table><thead><tr><th>Step</th><th>Action</th><th>Parameter</th><th>Value</th><th>Unit</th><th>Editable</th></tr></thead><tbody>
+   ${a.kind==='definition'&&a.parameters.length?`<h3>Fixed parameters</h3><div class="table-wrap"><table><thead><tr><th>Step</th><th>Action</th><th>Parameter</th><th>Value</th></tr></thead><tbody>
+     ${a.parameters.map(r=>`<tr><td class="slot">${esc(r[0])}</td><td>${classRef(r[1])}</td><td class="slot">${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('')}</tbody></table></div>`:''}
+   ${a.kind!=='definition'&&a.parameters.length?`<h3>Parameters</h3><div class="table-wrap"><table><thead><tr><th>Step</th><th>Action</th><th>Parameter</th><th>Value</th><th>Unit</th><th>Editable</th></tr></thead><tbody>
      ${a.parameters.map(r=>`<tr>${r.map((c,i)=>`<td${i<2?' class="slot"':''}>${i===1?classRef(c):esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}`}
    <details class="defs"><summary>File content</summary><pre class="raw">${esc(a.raw)}</pre></details></div>`;
 }

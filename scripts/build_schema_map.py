@@ -182,8 +182,17 @@ def build_mermaid(data):
 
     # Helper classes held by an action (e.g. separation methods), with their
     # subclasses, are drawn in the action diagram rather than the chemical one.
-    action_targets = {b for a, b, s, mv in R if C[a]["group"] == "action" and C[b]["group"] == "helper"}
-    action_helpers = {n for n in C if C[n]["group"] == "helper" and set(ancestors(n)) & action_targets}
+    # Helper classes used by chemical entities (directly or through other helpers)
+    # stay in the chemical diagram; every other helper class (separation methods,
+    # observables, assembled action definitions, products...) joins the action one.
+    chem_helpers: set = set()
+    frontier = {n for n in C if C[n]["group"] in ("chemical", "mixin")}
+    while frontier:
+        nxt = {b for a, b, s, mv in R if a in frontier and C[b]["group"] == "helper"}
+        nxt = {n for n in C if C[n]["group"] == "helper" and set(ancestors(n)) & nxt} - chem_helpers
+        chem_helpers |= nxt
+        frontier = nxt
+    action_helpers = {n for n in C if C[n]["group"] == "helper"} - chem_helpers
     action_names = {n for n in C if C[n]["group"] == "action"} | action_helpers
     action_rels = [r for r in R if r[0] in action_names and r[1] in action_names]
     chem_names = {n for n in C if C[n]["group"] in ("chemical", "helper", "mixin")} - action_helpers

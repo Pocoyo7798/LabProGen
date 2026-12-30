@@ -15,7 +15,7 @@ description: >-
     installed LinkML runtime does not load that metamodel field, so unknown
     slots are rejected by the project validator.
 license: CC-BY 4.0
-version: "3.3.0"
+version: "3.4.0"
 
 prefixes:
   adm: https://w3id.org/labprogen/action-data-model/
@@ -100,15 +100,22 @@ classes:
   # Action categories (abstract grouping classes)
   # ---------------------------------------------------------------------------
 
-  OneOffAction:
+  ElementaryAction:
     is_a: Action
+    abstract: true
+    description: >-
+      Laboratory action that cannot be split into other actions: the building
+      block of procedures and of assembled actions.
+
+  OneOffAction:
+    is_a: ElementaryAction
     abstract: true
     description: >-
       Basic laboratory action whose modification of the chemical system
       persists after the action ends.
 
   PersistentAction:
-    is_a: Action
+    is_a: ElementaryAction
     abstract: true
     description: >-
       Basic laboratory action whose modification only exists while the action
@@ -117,11 +124,112 @@ classes:
       - DirectPersistentAction
 
   IndirectAction:
-    is_a: Action
+    is_a: ElementaryAction
     abstract: true
     description: >-
       Laboratory action that does not modify the chemical system, but
       determines which actions are performed and on which part of the system.
+
+  # ---------------------------------------------------------------------------
+  # Assembled actions
+  # ---------------------------------------------------------------------------
+
+  AssembledAction:
+    is_a: Action
+    closed: true
+    description: >-
+      Action built from an ordered sequence of elementary actions, described
+      in one go, e.g. a rotary evaporation: a partial procedure without
+      products. Each step keeps the parameters of its elementary action,
+      including which are required, and must match the fixed parameters of
+      the definition it names.
+    notes:
+      - >-
+        The steps form a small graph, like a procedure: the first step has no
+        input and takes what enters the assembled action (its input); every
+        later step states its input, pointing to an earlier step of the same
+        assembled action, e.g. e1t or e1x.Organic. The assembled action's
+        outputs are those of its last step, e.g. e1.Solid when the last step
+        is a Separate. The project validator checks these rules and the fixed
+        parameters.
+    slots:
+      - assembled_action
+      - steps
+    slot_usage:
+      assembled_action:
+        required: true
+      steps:
+        required: true
+
+  AssembledActionDefinition:
+    closed: true
+    description: >-
+      Definition of an assembled action, kept once and reused in any
+      procedure: its name, the elementary actions it is built from, in order
+      and linked like a procedure, and the parameters fixed to specific
+      values. Parameters that are not fixed are given each time the assembled
+      action is used. The assembled action's outputs are those of its last
+      step.
+    slots:
+      - name
+      - description
+      - template_steps
+    slot_usage:
+      name:
+        required: true
+        description: Name of the assembled action, e.g. Rotary evaporation.
+      template_steps:
+        required: true
+
+  TemplateStep:
+    closed: true
+    description: >-
+      One step of an assembled action definition: its local id, the
+      elementary action it uses, the earlier step it takes as input, the
+      parameters fixed for it, and whether it can be left out.
+    notes:
+      - >-
+        When the assembled action is used, its steps follow the template
+        steps in order (optional ones may be left out), with the same action
+        types and the same links, and get the procedure's own ids. An
+        optional step may not be the input of a required step. The project
+        validator checks these rules.
+    slots:
+      - id
+      - action_type
+      - input
+      - fixed_parameters
+      - optional
+    slot_usage:
+      id:
+        required: true
+        description: >-
+          Local id of the step within the definition, e.g. add or sep. Ids
+          are unique within the definition and may not contain dots or
+          spaces.
+      input:
+        description: >-
+          The earlier template step this step takes, as for actions in a
+          procedure; the first step has none and takes what enters the
+          assembled action. An id alone (e.g. sep) leaves the output to be
+          chosen at each use when that step has several outputs; id.Output
+          (e.g. sep.Organic) fixes it.
+      action_type:
+        required: true
+
+  FixedParameter:
+    closed: true
+    description: >-
+      A parameter of a template step fixed to a specific value. Every use of
+      the assembled action must give the step this value.
+    slots:
+      - parameter
+      - value
+    slot_usage:
+      parameter:
+        required: true
+      value:
+        required: true
 
   # ---------------------------------------------------------------------------
   # One-off actions
@@ -1002,7 +1110,9 @@ slots:
       action's single output (e.g. a2), or id.Output for a named output
       (e.g. a2.Organic, after a Separate). Required on every action except
       the first, which starts the procedure; the editor creates it when one
-      action is linked to another. LinkML cannot express a rule by position,
+      action is linked to another. The same holds inside an assembled
+      action: its first step has no input, and later steps point to earlier
+      steps of the same assembled action. LinkML cannot express a rule by position,
       so the project validator enforces it. Outputs that no action uses are
       discarded, unless a product names them as its source.
 
@@ -1020,6 +1130,61 @@ slots:
   ph_value:
     range: float
     description: Target pH value of the condition.
+
+  assembled_action:
+    range: string
+    description: >-
+      Name of the assembled action definition this action follows, e.g.
+      Rotary evaporation.
+
+  steps:
+    range: ElementaryAction
+    multivalued: true
+    inlined_as_list: true
+    minimum_cardinality: 2
+    description: >-
+      The elementary actions of the assembled action, in order, each with its
+      own parameters. The first step has no input; every later step states
+      its input, pointing to an earlier step.
+
+  description:
+    range: string
+    description: Free-text description.
+
+  template_steps:
+    range: TemplateStep
+    multivalued: true
+    inlined_as_list: true
+    minimum_cardinality: 2
+    description: The elementary actions the assembled action is built from, in order.
+
+  action_type:
+    range: string
+    description: >-
+      Name of the elementary action class used by the step, e.g.
+      ChangePressure or Separate.
+
+  fixed_parameters:
+    range: FixedParameter
+    multivalued: true
+    inlined_as_list: true
+    description: Parameters of the step fixed to specific values.
+
+  optional:
+    range: boolean
+    description: >-
+      Whether the step can be left out when the assembled action is used,
+      e.g. the Repeat of a Wash. Steps are required unless marked optional.
+
+  parameter:
+    range: string
+    description: >-
+      Name of the fixed parameter (a slot of the elementary action). A
+      parameter inside a nested object is written as a path, e.g. method.type.
+
+  value:
+    range: string
+    description: The fixed value, e.g. Rotative or Evacuation.
 
   products:
     range: Product

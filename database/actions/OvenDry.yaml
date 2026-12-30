@@ -1,0 +1,22 @@
+# Assembled laboratory action: OvenDry
+# Action Data Model 3.4.0 (AssembledActionDefinition).
+
+name: OvenDry
+description: >-
+  Drying in an oven: heating the chemical system to the drying temperature,
+  holding it there for a defined time, and cooling it again.
+template_steps:
+  - id: heat
+    action_type: ChangeTemperature
+    fixed_parameters:
+      - parameter: process
+        value: Furnace
+  - id: hold
+    input: heat
+    action_type: NoAction
+  - id: cool
+    input: hold
+    action_type: ChangeTemperature
+    fixed_parameters:
+      - parameter: process
+        value: Atmospheric

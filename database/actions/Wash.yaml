@@ -1,0 +1,21 @@
+# Assembled laboratory action: Wash
+# Action Data Model 3.4.0 (AssembledActionDefinition).
+
+name: Wash
+description: >-
+  Washing: adding a wash liquid and separating it again, with an optional
+  number of repetitions. Which separation output continues (and is fed
+  back by the Repeat) is chosen at each use.
+template_steps:
+  - id: add
+    action_type: Add
+  - id: sep
+    input: add
+    action_type: Separate
+  - id: rep
+    input: sep
+    action_type: Repeat
+    optional: true
+    fixed_parameters:
+      - parameter: restart_at
+        value: add

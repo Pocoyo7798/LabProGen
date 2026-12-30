@@ -348,7 +348,9 @@ def read_actions(folder: str, root: str) -> list[dict]:
         data, raw, error = _read(path)
         stem = os.path.splitext(os.path.basename(path))[0]
         items = []
-        if isinstance(data, dict) and isinstance(data.get("complex_actions"), list):
+        if isinstance(data, dict) and isinstance(data.get("template_steps"), list):
+            items = [{"definition": data}]
+        elif isinstance(data, dict) and isinstance(data.get("complex_actions"), list):
             items = data["complex_actions"]
         elif isinstance(data, dict) and (data.get("complex_action_name") or data.get("steps")):
             items = [data]
@@ -361,6 +363,32 @@ def read_actions(folder: str, root: str) -> list[dict]:
                         "error": error or "Not recognised as an action.", "steps": [], "parameters": [], "raw": raw[:20000]})
             continue
         for n, item in enumerate(items, 1):
+            if "definition" in item:
+                d = item["definition"]
+                steps, params = [], []
+                types = {str(t.get("id")): t.get("action_type") for t in d.get("template_steps") or []
+                         if isinstance(t, dict)}
+                for i, t in enumerate(d.get("template_steps") or [], 1):
+                    if not isinstance(t, dict):
+                        continue
+                    fixed = [f for f in t.get("fixed_parameters") or [] if isinstance(f, dict)]
+                    notes = [f"id {t.get('id')}"] if t.get("id") else []
+                    if t.get("input"):
+                        src, _, out_name = str(t["input"]).partition(".")
+                        open_choice = not out_name and types.get(src) == "Separate"
+                        notes.append(f"takes {t['input']}" + (" (output chosen at each use)" if open_choice else ""))
+                    if t.get("optional"):
+                        notes.append("optional step")
+                    notes += [f"{f.get('parameter')} fixed to {f.get('value')}" for f in fixed]
+                    if not fixed:
+                        notes.append("all parameters given at each use")
+                    steps.append([t.get("action_type", ""), "; ".join(notes)])
+                    params += [[str(i), t.get("action_type", ""), str(f.get("parameter", "")), str(f.get("value", "")), "", "no"]
+                               for f in fixed]
+                out.append({"id": stem if len(items) == 1 else f"{stem}-{n}", "name": d.get("name") or stem,
+                            "description": d.get("description") or "", "kind": "definition",
+                            "file": _rel(path, root), "steps": steps, "parameters": params, "raw": raw[:20000]})
+                continue
             if "linkml" in item:
                 steps = [[a.get("type", ""), _value_text({k: v for k, v in a.items() if k not in ("type",)})]
                          for a in item["linkml"]]
