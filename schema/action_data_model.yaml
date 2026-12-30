@@ -15,7 +15,7 @@ description: >-
     installed LinkML runtime does not load that metamodel field, so unknown
     slots are rejected by the project validator.
 license: CC-BY 4.0
-version: "3.1.0"
+version: "3.3.0"
 
 prefixes:
   adm: https://w3id.org/labprogen/action-data-model/
@@ -49,13 +49,37 @@ classes:
     description: >-
       A completed laboratory procedure as an ordered list of actions. Every
       action after the first states its input, the output it works on, so the
-      inputs are the edges of the procedure graph.
+      inputs are the edges of the procedure graph. The products list the
+      chemical entities the procedure creates.
     slots:
       - protocol_name
       - laboratory_actions
+      - products
     slot_usage:
       laboratory_actions:
         required: true
+
+  Product:
+    closed: true
+    description: >-
+      A chemical entity created by the procedure: an open output of one of its
+      actions (an output that no action uses as its input). Describing it as
+      a chemical entity is optional, and mostly needed when the protocol is
+      shared.
+    slots:
+      - source
+      - chemical
+    slot_usage:
+      source:
+        required: true
+      chemical:
+        required: false
+        inlined: true
+        inlined_as_list: false
+        multivalued: false
+        description: >-
+          Optional description of the product as any chemical entity, e.g. a
+          Molecule, a Mixture or a Zeolite, with its measured quantity.
 
   Action:
     abstract: true
@@ -980,7 +1004,7 @@ slots:
       the first, which starts the procedure; the editor creates it when one
       action is linked to another. LinkML cannot express a rule by position,
       so the project validator enforces it. Outputs that no action uses are
-      discarded.
+      discarded, unless a product names them as its source.
 
   until:
     range: Observable
@@ -996,6 +1020,23 @@ slots:
   ph_value:
     range: float
     description: Target pH value of the condition.
+
+  products:
+    range: Product
+    multivalued: true
+    inlined_as_list: true
+    description: Chemical entities created by the procedure.
+
+  source:
+    range: string
+    pattern: "^[^.\\s]+(\\.[^.]+)?$"
+    description: >-
+      The action output the product comes from, written like an input: an
+      action id for its single output (e.g. c3), or id.Output for a named
+      output (e.g. f3.Solid). It must be an open output, one that no action
+      uses as its input; LinkML cannot express this, so the project validator
+      enforces it. A source inside a loop combines that output over all
+      passes.
 
   restart_at:
     range: string
@@ -1621,6 +1662,8 @@ enums:
         description: >-
           Heating in an oven or furnace. The atmosphere is static unless a gas
           flow is added with ContinuousAddition.
+      Refrigerator:
+        description: Cooling in a refrigerator or cold room (above 0 °C).
 
   AgitationTypeEnum:
     permissible_values:
@@ -1641,6 +1684,8 @@ enums:
         description: Tube used to hold a sample during centrifugation.
       Crucible:
         description: Heat-resistant container used for calcination or ignition.
+      "Separatory funnel":
+        description: Funnel with a stopcock, used to separate two liquid phases.
 
   VesselMaterialEnum:
     permissible_values:
