@@ -15,7 +15,7 @@ description: >-
     installed LinkML runtime does not load that metamodel field, so unknown
     slots are rejected by the project validator.
 license: CC-BY 4.0
-version: "3.4.0"
+version: "3.5.0"
 
 prefixes:
   adm: https://w3id.org/labprogen/action-data-model/
@@ -55,6 +55,8 @@ classes:
       - protocol_name
       - laboratory_actions
       - products
+      - associated_text
+      - associated_doi
     slot_usage:
       laboratory_actions:
         required: true
@@ -1211,6 +1213,20 @@ slots:
 
   protocol_name:
     range: string
+
+  associated_text:
+    range: string
+    description: >-
+      The text the procedure was written from, as it appears in its source
+      (e.g. the experimental section of a paper).
+
+  associated_doi:
+    range: string
+    pattern: "^10\\.\\d{4,9}/\\S+$"
+    description: >-
+      Digital Object Identifier (DOI) of the publication the procedure comes
+      from, written bare, without a URL prefix (e.g. 10.1000/xyz123).
+    slot_uri: EDAM:data_1188
 
   laboratory_actions:
     range: Action
